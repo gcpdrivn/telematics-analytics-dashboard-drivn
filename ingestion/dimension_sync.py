@@ -62,7 +62,7 @@ CUSTOMER_DEFAULTS = {
     "AVG LOGISTICS": {"oem": "IPL", "routes_description": None},
     "SWITCHLABS": {"oem": "TATA", "routes_description": None},
     "Purple Mobility": {"oem": "Ashok Leyland / Switch (Bus)", "routes_description": None},
-    "Enviiirowheels": {"oem": "SAINI (Truck)", "routes_description": None},
+    "Enviiirowheels": {"oem": "SANY (Truck)", "routes_description": None},
     "Flytta": {"oem": "IPL / ELECTRIQ (Truck)", "routes_description": None},
     "Juleh": {"oem": "Eicher (Bus)", "routes_description": None},
 }

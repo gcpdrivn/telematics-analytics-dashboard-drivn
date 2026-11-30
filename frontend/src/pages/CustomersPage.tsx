@@ -79,7 +79,7 @@ export function CustomersPage() {
 
   return (
     <>
-      <KpiCards kpi={kpi} hideFleetBreakdown hidePeak />
+      <KpiCards kpi={kpi} hideFleetBreakdown hidePeak perVehicleAverages />
 
       <div className="panel filter-bar">
         <span className="filter-bar-label">Filter by Customer</span>

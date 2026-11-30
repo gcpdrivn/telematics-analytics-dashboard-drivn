@@ -64,7 +64,7 @@ export function CategoryPage({ category, label }: { category: Category; label: s
 
   return (
     <>
-      <KpiCards kpi={kpi} />
+      <KpiCards kpi={kpi} perVehicleAverages />
 
       <div className="panel filter-bar">
         <span className="filter-bar-label">Filter by Customer</span>

@@ -1071,6 +1071,8 @@ def build_vehicle_roster(active_stats: pd.DataFrame) -> list[dict]:
 # is a device reset/swap (e.g. a bus with ~1.7 lakh km of history reading
 # 1,843 km live), not the vehicle's real distance -- flagged, not hidden.
 SOH_ODOMETER_DISAGREE_RATIO = 0.9
+SOH_ODOMETER_MAX_PLAUSIBLE_KM = 1_000_000.0
+SOH_MIN_PLAUSIBLE_PCT = 50.0
 
 
 def _iso(value) -> str | None:
@@ -1106,12 +1108,20 @@ def build_soh_odometer(df: pd.DataFrame) -> dict:
         soh_placeholder = r.soh_field == "soh" and float(r.soh_pct) == 100.0
         if soh_placeholder:
             notes.append("SoH is the device's flat 100% default, not a measurement")
+        # A battery SoH below this is not a real reading (e.g. Fleetx reporting
+        # 10% for a 92% bus): flagged, not plotted as fact.
+        soh_invalid = float(r.soh_pct) < SOH_MIN_PLAUSIBLE_PCT
+        if soh_invalid:
+            notes.append(f"SoH {float(r.soh_pct):.1f}% is not a plausible reading (Fleetx data fault)")
         odometer_disagrees = history is not None and float(r.odometer_km) < history * SOH_ODOMETER_DISAGREE_RATIO
         if odometer_disagrees:
             notes.append(
                 f"Live odometer is far below the {history:,.0f} km in this vehicle's odometer "
                 f"history ({pd.Timestamp(r.history_odometer_date):%d %b}), likely a device reset"
             )
+        odometer_too_high = float(r.odometer_km) >= SOH_ODOMETER_MAX_PLAUSIBLE_KM
+        if odometer_too_high:
+            notes.append(f"Live odometer {float(r.odometer_km):,.0f} km is not plausible (device fault)")
         if isinstance(r.odometer_flag, str) and r.odometer_flag:
             notes.append(f"Latest live reading rejected ({r.odometer_flag}); showing the last good one")
         rows.append(
@@ -1126,7 +1136,7 @@ def build_soh_odometer(df: pd.DataFrame) -> dict:
                 "soh_reported_at": _iso(r.soh_reported_at),
                 "odometer_reported_at": _iso(r.odometer_reported_at),
                 "device": r.fleetx_device,
-                "flagged": soh_placeholder or odometer_disagrees,
+                "flagged": soh_placeholder or soh_invalid or odometer_disagrees or odometer_too_high,
                 "notes": notes,
             }
         )

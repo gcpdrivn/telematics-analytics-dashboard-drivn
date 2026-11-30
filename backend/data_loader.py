@@ -158,7 +158,8 @@ def _with_energy(
     """Adds the Fleetx mirror's per-vehicle figures: km/kWh (lifetime and
     last 3/7/15 days), the km and kWh behind km/kWh over the page's date
     range, and the odometer as the app shows it."""
-    energy, daily, live = _fleetx("energy"), _fleetx("daily"), _fleetx("live")
+    active_stats = _with_morning_odometer(active_stats)
+    energy, daily = _fleetx("energy"), _fleetx("daily")
     if energy is None:
         return active_stats
     active_stats = active_stats.copy()
@@ -180,6 +181,17 @@ def _with_energy(
                     "kwh": round(float(row["kwh"]), 1),
                     "km_per_kwh": round(float(row["km"] / row["kwh"]), 3) if row["kwh"] > 0 else None,
                 }
+        # Prefer Fleetx's own per-window summary (local/build_fleetx_windows.py):
+        # its km/kWh counts only trips with a kWh reading, unlike the per-day sum.
+        summary = _fleetx("windows")
+        if summary is not None and not summary.empty:
+            windows = {}
+            for r in summary.itertuples(index=False):
+                windows.setdefault(r.base_license_plate, {})[r.window] = {
+                    "km": r.km, "kwh": r.kwh,
+                    "km_per_kwh": None if pd.isna(r.km_per_kwh) else r.km_per_kwh,
+                }
+            end = max(summary["end"])
         active_stats["energy_windows"] = plates.map(lambda p: windows.get(p))
         # The page's date range: km and kWh over the days that carry an energy
         # reading, so km ÷ kWh is not inflated by days without one; device-fault
@@ -193,27 +205,43 @@ def _with_energy(
         active_stats["range_energy_km"] = plates.map(rng["km"])
         active_stats["range_energy_kwh"] = plates.map(rng["kwh"])
         active_stats["energy_window_end"] = end.isoformat()
-    # Odometer = the app's vehicle card (merged live view). A reading far
-    # below the vehicle's own history (e.g. a merged view briefly showing
-    # 46 km for a 12,000 km truck) is a Fleetx glitch: keep history then.
-    if live is not None and not live.empty:
-        fx_odo = plates.map(live.set_index("base_license_plate")["odometer_km"])
-        hist = active_stats["final_odometer"]
-        glitch = fx_odo.notna() & hist.notna() & (hist > 1000) & (fx_odo < 0.5 * hist)
-        use = fx_odo.notna() & (fx_odo > 0) & ~glitch
-        active_stats["final_odometer"] = fx_odo.where(use, hist)
-        active_stats["live_odometer_km"] = active_stats["final_odometer"]
     return active_stats
 
 
-def fleetx_odometer_total() -> dict | None:
-    """Whole-fleet odometer = sum of the app's per-vehicle odometers (local
-    Fleetx mirror only; None = use the normal calculation)."""
-    live = _fleetx("live")
-    if live is None or live.empty:
+# No vehicle in this fleet is anywhere near this; a reading at or above it is
+# a device fault (e.g. Fleetx's 13,99,469 km for a 1.5 lakh km bus).
+# Comparing against the vehicle's own odometer history is NOT used: on some
+# vehicles that history is the wrong side (e.g. HR55BE9836, Flytta trucks).
+MAX_PLAUSIBLE_ODOMETER_KM = 1_000_000.0
+
+
+def _with_morning_odometer(active_stats: pd.DataFrame) -> pd.DataFrame:
+    """Odometer = the daily 08:30 Fleetx live reading (vehicle_soh_latest in
+    BigQuery, refreshed every morning) -- what Fleetx itself shows. Only a
+    missing, zero or physically impossible reading falls back to the
+    vehicle's odometer history."""
+    soh = get_soh_odometer()
+    if soh.empty or "odometer_km" not in soh:
+        return active_stats
+    active_stats = active_stats.copy()
+    plates = active_stats["Base License Plate"]
+    morning = plates.map(soh.drop_duplicates("base_license_plate").set_index("base_license_plate")["odometer_km"])
+    morning = pd.to_numeric(morning, errors="coerce")
+    hist = active_stats["final_odometer"].where(active_stats["final_odometer"] < MAX_PLAUSIBLE_ODOMETER_KM)
+    use = morning.notna() & (morning > 0) & (morning < MAX_PLAUSIBLE_ODOMETER_KM)
+    active_stats["final_odometer"] = morning.where(use, hist)
+    active_stats["live_odometer_km"] = active_stats["final_odometer"]
+    return active_stats
+
+
+def morning_odometer_total() -> dict | None:
+    """Whole-fleet odometer = sum of the per-vehicle odometers above, dated by
+    the latest morning reading (None = no morning readings yet)."""
+    soh = get_soh_odometer()
+    if soh.empty or "odometer_reported_at" not in soh:
         return None
     stats = get_clean_context()["active_stats"]
-    as_of = pd.to_datetime(live["reported_at"]).max()
+    as_of = pd.to_datetime(soh["odometer_reported_at"], utc=True).max()
     return {
         "total_odometer": round(float(stats["final_odometer"].sum(skipna=True))),
         "as_of_date": as_of.tz_convert("Asia/Kolkata").strftime("%Y-%m-%d") if pd.notna(as_of) else "",
@@ -582,17 +610,8 @@ def _load_soh_odometer() -> pd.DataFrame:
             extra = extra.merge(hist, on="base_license_plate", how="left")
         df = pd.concat([df, extra], ignore_index=True)
 
-    # LOCAL-ONLY Fleetx mirror: odometer and SoH as the app's vehicle card
-    # shows them (merged view), where it has a value.
-    live = _fleetx("live")
-    if live is not None and not live.empty and not df.empty:
-        lv = live.set_index("base_license_plate")
-        plates = df["base_license_plate"]
-        odo = plates.map(lv["odometer_km"])
-        df["odometer_km"] = odo.where(odo.notna() & (odo > 0), df["odometer_km"])
-        df["odometer_raw_km"] = df["odometer_km"]
-        soh = plates.map(lv["soh_pct"])
-        df["soh_pct"] = soh.where(soh.notna(), df["soh_pct"])
+    # Odometer and SoH come straight from BigQuery (the 08:30 daily ping); the
+    # saved Fleetx snapshot (live.pkl) is no longer used for them.
     return df
 
 

@@ -75,6 +75,7 @@ def test_pipeline_fetches_only_requested_plates_and_skips_failed_in_delete(monke
     fetched, loads = [], []
     monkeypatch.setattr(bq_client, "get_client", lambda s: object())
     monkeypatch.setattr(bq_client, "ensure_utilization_api_table", lambda c, s: None)
+    monkeypatch.setattr(bq_client, "ensure_energy_daily_table", lambda c, s: None)
     monkeypatch.setattr(bq_client, "get_vehicle_fleetx_ids", lambda c, s: [("A", 1), ("B", 2), ("C", 3)])
     monkeypatch.setattr(api_pipeline.fleetx_client, "login", lambda: "tok")
 

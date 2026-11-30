@@ -70,6 +70,30 @@ def _fetch_trips_relogin_once(
         return fleetx_client.get_trips(token, fleetx_id, from_ms, to_ms), token
 
 
+def _load_energy(
+    client,
+    settings: Settings,
+    frames: list[pd.DataFrame],
+    start_date: dt.date,
+    end_date: dt.date,
+    plates: list[str] | None,
+) -> None:
+    """Loads the day's km and kWh into energy_daily, bounded to the same
+    window as utilization rows (see DATE_TOLERANCE). A failure here is
+    logged, never raised: energy must not stop the utilization load."""
+    if not frames:
+        logger.warning("No trip energy found for any vehicle in the requested range.")
+        return
+    try:
+        energy = pd.concat(frames, ignore_index=True)
+        last = end_date + DATE_TOLERANCE
+        energy = energy[(energy["report_date"] >= start_date) & (energy["report_date"] <= last)]
+        bq_client.load_energy_daily_rows(client, settings, energy, start_date, last, plates=plates)
+        logger.info("Loaded %d energy row(s) into %s", len(energy), settings.energy_daily_table_ref)
+    except Exception:
+        logger.exception("Energy load into %s failed -- utilization load continues.", settings.energy_daily_table_ref)
+
+
 def run(
     settings: Settings,
     *,
@@ -77,14 +101,22 @@ def run(
     end_date: dt.date,
     dry_run: bool = False,
     plates: Collection[str] | None = None,
+    energy_only: bool = False,
 ) -> list[VehicleResult]:
     """`plates` limits the run to those vehicles (a per-vehicle backfill):
     only they are fetched, and the scoped replace in BigQuery deletes only
     their rows -- and only for the ones whose fetch succeeded, so a failed
-    fetch never blanks a vehicle's existing data."""
+    fetch never blanks a vehicle's existing data.
+
+    The same trips also give each day's km and kWh, loaded into
+    energy_daily (no extra Fleetx calls). `energy_only` loads just that
+    table and leaves utilization_daily_api untouched -- for filling energy
+    history without re-writing utilization rows."""
     client = bq_client.get_client(settings)
     if not dry_run:
-        bq_client.ensure_utilization_api_table(client, settings)
+        if not energy_only:
+            bq_client.ensure_utilization_api_table(client, settings)
+        bq_client.ensure_energy_daily_table(client, settings)
 
     vehicles = bq_client.get_vehicle_fleetx_ids(client, settings)
     if plates is not None:
@@ -105,6 +137,7 @@ def run(
 
     results: list[VehicleResult] = []
     daily_frames: list[pd.DataFrame] = []
+    energy_frames: list[pd.DataFrame] = []
 
     for plate, fleetx_id in vehicles:
         try:
@@ -144,12 +177,23 @@ def run(
                     break
 
         daily_df = api_transform.aggregate_trips_to_daily(trips, plate, used_fleetx_id)
+        energy_df = api_transform.aggregate_trips_to_energy_daily(trips, plate, used_fleetx_id)
+        if not energy_df.empty:
+            energy_frames.append(energy_df)
         if daily_df.empty:
             results.append(VehicleResult(plate, fleetx_id, "no_trips"))
             continue
 
         daily_frames.append(daily_df)
         results.append(VehicleResult(plate, fleetx_id, "loaded", row_count=len(daily_df)))
+
+    fetched_plates = None
+    if plates is not None:
+        fetched_plates = [r.base_license_plate for r in results if r.status != "failed"]
+    if not dry_run:
+        _load_energy(client, settings, energy_frames, start_date, end_date, fetched_plates)
+    if energy_only:
+        return results
 
     if not daily_frames:
         logger.warning("No trips found for any vehicle in the requested range.")
@@ -195,9 +239,6 @@ def run(
         logger.info("[dry-run] Would load %d row(s) into %s", len(combined), settings.utilization_api_table_ref)
         return results
 
-    fetched_plates = None
-    if plates is not None:
-        fetched_plates = [r.base_license_plate for r in results if r.status != "failed"]
     bq_client.load_utilization_api_rows(
         client, settings, combined, start_date, end_date + DATE_TOLERANCE, plates=fetched_plates
     )

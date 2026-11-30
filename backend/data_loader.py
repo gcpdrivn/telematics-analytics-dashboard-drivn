@@ -9,6 +9,7 @@ that script rather than a column-name-translated rewrite.
 from __future__ import annotations
 
 import datetime as dt
+from zoneinfo import ZoneInfo
 import json
 import logging
 import os
@@ -155,57 +156,89 @@ def apply_fleetx_distance(df_clean: pd.DataFrame) -> pd.DataFrame:
 def _with_energy(
     active_stats: pd.DataFrame, start_date: dt.date | None = None, end_date: dt.date | None = None
 ) -> pd.DataFrame:
-    """Adds the Fleetx mirror's per-vehicle figures: km/kWh (lifetime and
-    last 3/7/15 days), the km and kWh behind km/kWh over the page's date
-    range, and the odometer as the app shows it."""
+    """Adds per-vehicle km/kWh (lifetime and last 3/7/15 days) and the km
+    and kWh behind km/kWh over the page's date range -- all from BigQuery
+    energy_daily, refreshed by the daily trips job -- plus the morning
+    odometer. km/kWh = km / kWh over usable days (see _load_energy_daily),
+    the same way Fleetx calculates its own mileageEVKwh."""
     active_stats = _with_morning_odometer(active_stats)
-    energy, daily = _fleetx("energy"), _fleetx("daily")
-    if energy is None:
+    ed = get_energy_daily()
+    if ed.empty:
         return active_stats
     active_stats = active_stats.copy()
     plates = active_stats["Base License Plate"]
-    e = energy.set_index("base_license_plate")
-    active_stats["energy_kwh"] = plates.map(e["energy_kwh"])
-    active_stats["energy_km_per_kwh"] = plates.map(e["energy_km_per_kwh"])
-    # Last 3 / 7 / 15 days, Fleetx's formula: all trip km / kWh of the trips
-    # with an energy reading, ending on the last complete day in the file.
-    if daily is not None and not daily.empty:
-        end = max(daily["date"])
-        windows: dict[str, dict] = {}
-        for n in ENERGY_WINDOWS:
-            part = daily[daily["date"] > end - dt.timedelta(days=n)]
-            sums = part.groupby("base_license_plate")[["km", "kwh"]].sum()
-            for plate, row in sums.iterrows():
-                windows.setdefault(plate, {})[str(n)] = {
-                    "km": round(float(row["km"]), 1),
-                    "kwh": round(float(row["kwh"]), 1),
-                    "km_per_kwh": round(float(row["km"] / row["kwh"]), 3) if row["kwh"] > 0 else None,
-                }
-        # Prefer Fleetx's own per-window summary (local/build_fleetx_windows.py):
-        # its km/kWh counts only trips with a kWh reading, unlike the per-day sum.
-        summary = _fleetx("windows")
-        if summary is not None and not summary.empty:
-            windows = {}
-            for r in summary.itertuples(index=False):
-                windows.setdefault(r.base_license_plate, {})[r.window] = {
-                    "km": r.km, "kwh": r.kwh,
-                    "km_per_kwh": None if pd.isna(r.km_per_kwh) else r.km_per_kwh,
-                }
-            end = max(summary["end"])
-        active_stats["energy_windows"] = plates.map(lambda p: windows.get(p))
-        # The page's date range: km and kWh over the days that carry an energy
-        # reading, so km ÷ kWh is not inflated by days without one; device-fault
-        # days (the same >= 1,500 km cap as Distance) are left out.
-        part = daily[(daily["kwh"] > 0) & (daily["km"] < MAX_PLAUSIBLE_DAILY_DISTANCE_KM)]
-        if start_date is not None:
-            part = part[part["date"] >= start_date]
-        if end_date is not None:
-            part = part[part["date"] <= end_date]
-        rng = part.groupby("base_license_plate")[["km", "kwh"]].sum()
-        active_stats["range_energy_km"] = plates.map(rng["km"])
-        active_stats["range_energy_kwh"] = plates.map(rng["kwh"])
-        active_stats["energy_window_end"] = end.isoformat()
+    # Only complete days: a trip ending after midnight today makes a partial row.
+    today = dt.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    use = ed[ed["usable"] & (ed["report_date"] < today)]
+    if use.empty:
+        return active_stats
+
+    life = use.groupby("base_license_plate")[["km_with_energy", "kwh"]].sum()
+    life = life[life["kwh"] > 0]
+    active_stats["energy_kwh"] = plates.map(life["kwh"])
+    active_stats["energy_km_per_kwh"] = plates.map(life["km_with_energy"] / life["kwh"])
+
+    # Last 3 / 7 / 15 complete days, ending on the latest complete day.
+    end = use["report_date"].max()
+    windows: dict[str, dict] = {}
+    for n in ENERGY_WINDOWS:
+        part = use[use["report_date"] > end - dt.timedelta(days=n)]
+        sums = part.groupby("base_license_plate")[["km_with_energy", "kwh"]].sum()
+        for plate, row in sums.iterrows():
+            windows.setdefault(plate, {})[str(n)] = {
+                "km": round(float(row["km_with_energy"]), 1),
+                "kwh": round(float(row["kwh"]), 1),
+                "km_per_kwh": round(float(row["km_with_energy"] / row["kwh"]), 3) if row["kwh"] > 0 else None,
+            }
+    active_stats["energy_windows"] = plates.map(lambda p: windows.get(p))
+
+    # The page's date range.
+    part = use
+    if start_date is not None:
+        part = part[part["report_date"] >= start_date]
+    if end_date is not None:
+        part = part[part["report_date"] <= end_date]
+    rng = part.groupby("base_license_plate")[["km_with_energy", "kwh"]].sum()
+    active_stats["range_energy_km"] = plates.map(rng["km_with_energy"])
+    active_stats["range_energy_kwh"] = plates.map(rng["kwh"])
+    active_stats["energy_window_end"] = end.isoformat()
     return active_stats
+
+
+# Above this, a day's km/kWh is not physically possible for these buses and
+# trucks (Fleetx has shown 47 to 256): the day is left out of km/kWh.
+MAX_PLAUSIBLE_KM_PER_KWH = 10.0
+
+
+def _load_energy_daily() -> pd.DataFrame:
+    """energy_daily, one row per vehicle-day (latest load wins). A day is
+    usable for km/kWh when it has an energy reading, its km is under the
+    1,500 km/day device-fault cap, and its km/kWh is plausible."""
+    settings = get_settings()
+    sql = f"""
+        SELECT base_license_plate, report_date, km, km_with_energy, kwh
+        FROM `{settings.energy_daily_table_ref}`
+        QUALIFY ROW_NUMBER() OVER (
+            PARTITION BY base_license_plate, report_date ORDER BY ingested_at DESC) = 1
+    """
+    try:
+        df = _query_df(get_client(), sql)
+    except NotFound:
+        return pd.DataFrame(columns=["base_license_plate", "report_date", "km", "km_with_energy", "kwh", "usable"])
+    df["report_date"] = pd.to_datetime(df["report_date"]).dt.date
+    for col in ("km", "km_with_energy", "kwh"):
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+    has = df["kwh"] > 0
+    df["usable"] = (
+        has
+        & (df["km"] < MAX_PLAUSIBLE_DAILY_DISTANCE_KM)
+        & ((df["km_with_energy"] / df["kwh"].where(has)) <= MAX_PLAUSIBLE_KM_PER_KWH)
+    )
+    return df
+
+
+def get_energy_daily() -> pd.DataFrame:
+    return _energy_cache.get(_load_energy_daily)
 
 
 # No vehicle in this fleet is anywhere near this; a reading at or above it is
@@ -272,6 +305,7 @@ _cache = _TTLCache(CACHE_TTL_SECONDS)
 _derived_cache = _TTLCache(CACHE_TTL_SECONDS)
 _crosstab_cache = _TTLCache(CACHE_TTL_SECONDS)
 _soh_cache = _TTLCache(CACHE_TTL_SECONDS)
+_energy_cache = _TTLCache(CACHE_TTL_SECONDS)
 _client: bigquery.Client | None = None
 _settings: Settings | None = None
 
@@ -429,6 +463,7 @@ def refresh() -> None:
     _derived_cache.invalidate()
     _crosstab_cache.invalidate()
     _soh_cache.invalidate()
+    _energy_cache.invalidate()
 
 
 def _apply_distance_source(df_clean: pd.DataFrame, odometer_df: pd.DataFrame) -> pd.DataFrame:

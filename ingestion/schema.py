@@ -177,3 +177,23 @@ SOH_LATEST_SCHEMA = [
     bigquery.SchemaField("last_pinged_at", "TIMESTAMP", mode="REQUIRED",
                           description="When a ping last found this vehicle in the live feed."),
 ]
+
+# One row per vehicle per day: km and battery energy from Fleetx's trips
+# API, written by the same daily `ingest-utilization-api` run (no extra
+# Fleetx calls). km/kWh = km / kwh over days with energy -- the same way
+# Fleetx's own mileageEVKwh is calculated.
+ENERGY_DAILY_SCHEMA = [
+    bigquery.SchemaField("base_license_plate", "STRING", mode="REQUIRED"),
+    bigquery.SchemaField("report_date", "DATE", mode="REQUIRED",
+                          description="IST day; a trip counts on its end date, as in utilization_daily_api_v2."),
+    bigquery.SchemaField("fleetx_vehicle_id", "INT64", mode="NULLABLE"),
+    bigquery.SchemaField("km", "FLOAT64", mode="NULLABLE",
+                          description="Sum of trip km (tOdo) that day."),
+    bigquery.SchemaField("km_with_energy", "FLOAT64", mode="NULLABLE",
+                          description="Km of the trips that carried an energy reading."),
+    bigquery.SchemaField("kwh", "FLOAT64", mode="NULLABLE",
+                          description="Battery energy used, kWh: sum of trip km / trip mileageEVKwh."),
+    bigquery.SchemaField("source", "STRING", mode="NULLABLE",
+                          description="daily_trips (the daily job or a trips backfill) | fleetx_daily_graph (one-time seed from Fleetx's History chart, 07 Apr - 16 Nov 2026)."),
+    bigquery.SchemaField("ingested_at", "TIMESTAMP", mode="REQUIRED"),
+]

@@ -11,6 +11,7 @@ from ingestion.config import Settings
 from ingestion.schema import (
     DIM_CUSTOMER_SCHEMA,
     DIM_VEHICLE_SCHEMA,
+    ENERGY_DAILY_SCHEMA,
     INGESTION_LOG_SCHEMA,
     MILEAGE_SOC_SCHEMA,
     ODOMETER_RESOLVED_SCHEMA,
@@ -108,6 +109,52 @@ def ensure_soh_latest_table(client: bigquery.Client, settings: Settings) -> None
     table = bigquery.Table(settings.soh_latest_table_ref, schema=SOH_LATEST_SCHEMA)
     client.create_table(table, exists_ok=True)
     _add_missing_columns(client, settings.soh_latest_table_ref, SOH_LATEST_SCHEMA)
+
+
+def ensure_energy_daily_table(client: bigquery.Client, settings: Settings) -> None:
+    table = bigquery.Table(settings.energy_daily_table_ref, schema=ENERGY_DAILY_SCHEMA)
+    table.time_partitioning = bigquery.TimePartitioning(
+        type_=bigquery.TimePartitioningType.MONTH, field="report_date"
+    )
+    table.clustering_fields = ["base_license_plate"]
+    client.create_table(table, exists_ok=True)
+
+
+def load_energy_daily_rows(
+    client: bigquery.Client,
+    settings: Settings,
+    df: pd.DataFrame,
+    start_date: dt.date,
+    end_date: dt.date,
+    plates: list[str] | None = None,
+) -> None:
+    """Scoped replace, same rules as load_utilization_api_rows: deletes rows
+    in [start_date, end_date] (only for `plates` when given), then appends."""
+    df = df.copy()
+    df["ingested_at"] = dt.datetime.now(dt.timezone.utc)
+    params = [
+        bigquery.ScalarQueryParameter("start_date", "DATE", start_date),
+        bigquery.ScalarQueryParameter("end_date", "DATE", end_date),
+    ]
+    plate_filter = ""
+    if plates is not None:
+        if not plates:
+            return
+        params.append(bigquery.ArrayQueryParameter("plates", "STRING", sorted(plates)))
+        plate_filter = " AND base_license_plate IN UNNEST(@plates)"
+        df = df[df["base_license_plate"].isin(plates)]
+    client.query(
+        f"DELETE FROM `{settings.energy_daily_table_ref}` "
+        f"WHERE report_date BETWEEN @start_date AND @end_date{plate_filter}",
+        job_config=bigquery.QueryJobConfig(query_parameters=params),
+    ).result()
+    if df.empty:
+        return
+    job_config = bigquery.LoadJobConfig(
+        schema=ENERGY_DAILY_SCHEMA,
+        write_disposition=bigquery.WriteDisposition.WRITE_APPEND,
+    )
+    client.load_table_from_dataframe(df, settings.energy_daily_table_ref, job_config=job_config).result()
 
 
 def ensure_schema(client: bigquery.Client, settings: Settings) -> None:

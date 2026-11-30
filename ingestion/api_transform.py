@@ -104,6 +104,43 @@ def _trip_distance_km(row: pd.Series) -> float:
     return max(float(e_odo) - float(s_odo), 0.0)
 
 
+ENERGY_DAILY_COLUMNS = [
+    "base_license_plate", "report_date", "fleetx_vehicle_id", "km", "km_with_energy", "kwh", "source",
+]
+
+
+def aggregate_trips_to_energy_daily(
+    trips: list[dict[str, Any]], base_license_plate: str, fleetx_vehicle_id: int
+) -> pd.DataFrame:
+    """Per-day km and battery energy from the same trips. A trip's kWh is
+    its km (tOdo) / its mileageEVKwh (Fleetx's km per kWh for that trip);
+    trips without an energy reading add km but no kWh. Checked against
+    Fleetx's own aggregations (totalEVEnergyConsumedKwh): 538.62 kWh for
+    HR55BE7776 on 30 Nov 2026 either way. Each trip counts on its end date,
+    as in aggregate_trips_to_daily()."""
+    if not trips:
+        return pd.DataFrame(columns=ENERGY_DAILY_COLUMNS)
+    df = pd.DataFrame(trips)
+    df = _ensure_columns(df, ["sDate", "eDate", "tOdo", "mileageEVKwh"])
+    df["sDate"] = pd.to_datetime(df["sDate"], errors="coerce")
+    df["eDate"] = pd.to_datetime(df["eDate"], errors="coerce").fillna(df["sDate"])
+    df = df[df["eDate"].notna()].copy()
+    if df.empty:
+        return pd.DataFrame(columns=ENERGY_DAILY_COLUMNS)
+    km = pd.to_numeric(df["tOdo"], errors="coerce").fillna(0).clip(lower=0)
+    rate = pd.to_numeric(df["mileageEVKwh"], errors="coerce").fillna(0)
+    has_energy = (km > 0) & (rate > 0)
+    df["km"] = km
+    df["km_with_energy"] = km.where(has_energy, 0.0)
+    df["kwh"] = (km / rate).where(has_energy, 0.0)
+    df["report_date"] = df["eDate"].dt.date
+    out = df.groupby("report_date")[["km", "km_with_energy", "kwh"]].sum().round(3).reset_index()
+    out["base_license_plate"] = base_license_plate
+    out["fleetx_vehicle_id"] = int(fleetx_vehicle_id)
+    out["source"] = "daily_trips"
+    return out[ENERGY_DAILY_COLUMNS]
+
+
 def aggregate_trips_to_daily(
     trips: list[dict[str, Any]], base_license_plate: str, fleetx_vehicle_id: int
 ) -> pd.DataFrame:

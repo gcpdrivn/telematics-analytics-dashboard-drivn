@@ -114,6 +114,10 @@ def main_ingest_api() -> None:
         help="Only this vehicle (repeatable). Only its rows are replaced.",
     )
     parser.add_argument(
+        "--energy-only", action="store_true",
+        help="Load only energy_daily (km and kWh); leave utilization_daily_api untouched.",
+    )
+    parser.add_argument(
         "-v", "--verbose", action="store_true", help="Enable debug logging."
     )
     args = parser.parse_args()
@@ -124,7 +128,8 @@ def main_ingest_api() -> None:
 
     settings = load_settings()
     results = api_pipeline.run(
-        settings, start_date=start_date, end_date=end_date, dry_run=args.dry_run, plates=args.plates
+        settings, start_date=start_date, end_date=end_date, dry_run=args.dry_run, plates=args.plates,
+        energy_only=args.energy_only,
     )
 
     loaded = [r for r in results if r.status == "loaded"]

@@ -45,6 +45,13 @@ class Settings:
     # backfill can clear its in-process cache and show the new data
     # immediately. Optional -- unset means "wait for the cache TTL".
     backend_url: str | None = None
+    bq_energy_daily_table: str = "energy_daily"
+
+    @property
+    def energy_daily_table_ref(self) -> str:
+        """Per vehicle per day km and kWh from the daily trips pull -- the
+        source of km/kWh (see schema.ENERGY_DAILY_SCHEMA)."""
+        return f"{self.dataset_ref}.{self.bq_energy_daily_table}"
 
     @property
     def dataset_ref(self) -> str:
@@ -157,4 +164,5 @@ def load_settings() -> Settings:
             "EXCESS_KM_TERMS_FILE", "data/raw/Excess KM & Battery Replacement.xlsx"
         ),
         backend_url=(os.environ.get("BACKEND_URL") or "").strip().rstrip("/") or None,
+        bq_energy_daily_table=os.environ.get("BQ_ENERGY_DAILY_TABLE", "energy_daily"),
     )

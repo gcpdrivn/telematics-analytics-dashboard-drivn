@@ -253,11 +253,12 @@ def get_final_odometer(sub_df: pd.DataFrame) -> float:
     non-null Opening Odometer. NOT a naive per-date coalesce -- if the most
     recent date has a null Closing but an earlier date doesn't, this returns
     the earlier date's Closing value, only falling to Opening if *no* row has
-    a non-null Closing at all."""
-    sub_closing = sub_df.dropna(subset=["Closing Odometer"]).sort_values("Report Date")
+    a non-null Closing at all. A reading of 0 or less is a device fault
+    (e.g. a trip ending with eOdo=0) and is skipped like a null."""
+    sub_closing = sub_df[sub_df["Closing Odometer"] > 0].sort_values("Report Date")
     if not sub_closing.empty:
         return float(sub_closing.iloc[-1]["Closing Odometer"])
-    sub_opening = sub_df.dropna(subset=["Opening Odometer"]).sort_values("Report Date")
+    sub_opening = sub_df[sub_df["Opening Odometer"] > 0].sort_values("Report Date")
     if not sub_opening.empty:
         return float(sub_opening.iloc[-1]["Opening Odometer"])
     return np.nan

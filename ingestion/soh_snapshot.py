@@ -35,6 +35,14 @@ logger = logging.getLogger(__name__)
 
 CAMERA_DEVICE_TYPES = {"LCD603-2CH-CAT1", "FX20-L-2CH"}
 
+# Fleetx devices whose vehicleNumber isn't the plate, keyed by vehicleId.
+# Used even when the device is a DashCam: it is the vehicle's only device.
+# TN14AW4855's sole device is named CH3105063 (a DashCam; no SoH, silent
+# since 13 Oct 2026) -- same device as its dim_vehicle.fleetx_id.
+DEVICE_PLATE_ALIASES: dict[int, str] = {
+    3044779: "TN14AW4855",
+}
+
 # In order of preference. evSOH is what the bus CAN devices report;
 # evExtraParameters is a JSON string inside otherAttributes, flattened to
 # evExtra.<key> before the lookup.
@@ -99,9 +107,10 @@ def extract_rows(live_devices: list[dict[str, Any]], vehicles: list[tuple[str, i
     plates = {plate_key(p): (p, fid) for p, fid in vehicles}
     candidates: dict[str, list[dict[str, Any]]] = {}
     for device in live_devices:
-        key = plate_key(str(device.get("vehicleNumber", "")))
+        alias = DEVICE_PLATE_ALIASES.get(device.get("vehicleId"))
+        key = plate_key(alias or str(device.get("vehicleNumber", "")))
         attrs = _attributes(device)
-        if key not in plates or _is_camera(device, attrs):
+        if key not in plates or (alias is None and _is_camera(device, attrs)):
             continue
         soh, soh_field = _soh(attrs)
         odometer = device.get("totalOdometer")

@@ -37,10 +37,10 @@ CAMERA_DEVICE_TYPES = {"LCD603-2CH-CAT1", "FX20-L-2CH"}
 
 # Fleetx devices whose vehicleNumber isn't the plate, keyed by vehicleId.
 # Used even when the device is a DashCam: it is the vehicle's only device.
-# TN14AW4855's sole device is named CH3105063 (a DashCam; no SoH, silent
-# since 13 Oct 2026) -- same device as its dim_vehicle.fleetx_id.
+# CH3105063 (formerly listed as TN14AW4855; renamed on 1 Dec 2026) has a
+# DashCam as its only device -- no SoH, silent since 13 Oct 2026.
 DEVICE_PLATE_ALIASES: dict[int, str] = {
-    3044779: "TN14AW4855",
+    3044779: "CH3105063",
 }
 
 # In order of preference. evSOH is what the bus CAN devices report;

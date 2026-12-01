@@ -54,8 +54,8 @@ def test_unknown_plates_and_out_of_range_soh_are_ignored():
 
 def test_aliased_device_maps_to_its_plate_even_as_a_dashcam():
     live = [_device("CH3105063", 3044779, odo=5_505.9, deviceType="LCD603-2CH-CAT1")]
-    row = extract_rows(live, [("TN14AW4855", 3044779)]).iloc[0]
-    assert (row.base_license_plate, row.fleetx_device, row.odometer_raw_km) == ("TN14AW4855", "CH3105063", 5_505.9)
+    row = extract_rows(live, [("CH3105063", 3044779)]).iloc[0]
+    assert (row.base_license_plate, row.fleetx_device, row.odometer_raw_km) == ("CH3105063", "CH3105063", 5_505.9)
     assert pd.isna(row.soh_pct)
 
 

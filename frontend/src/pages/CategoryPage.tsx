@@ -4,7 +4,7 @@ import type { Category, CustomerName, KpiSummary, Scope, VehiclesResponse } from
 import { ALL_CUSTOMERS } from "../components/CustomerCharts/colors"
 import { CustomerSelector } from "../components/CustomerSelector"
 import { KpiCards } from "../components/KpiCards"
-import { TopBottomBarChart } from "../components/TopBottomBarChart"
+import { AvgKmDayChart } from "../components/AvgKmDayChart"
 import { VehicleTable } from "../components/VehicleTable"
 import { useCustomerFilter } from "../hooks/useCustomerFilter"
 import { useDateRange } from "../hooks/useDateRange"
@@ -41,6 +41,30 @@ export function CategoryPage({ category, label }: { category: Category; label: s
     return ALL_CUSTOMERS.filter((c) => present.has(c))
   }, [vehicles])
 
+  // Vehicles per customer, and on Trucks each customer's OEMs -- with a
+  // count per OEM when a customer runs more than one.
+  const customerCounts = useMemo(() => {
+    const counts: Partial<Record<CustomerName, number>> = {}
+    for (const v of vehicles?.vehicles ?? []) counts[v.customer] = (counts[v.customer] ?? 0) + 1
+    return counts
+  }, [vehicles])
+  const customerOems = useMemo(() => {
+    if (category !== "Truck") return undefined
+    const byCustomer = new Map<CustomerName, Map<string, number>>()
+    for (const v of vehicles?.vehicles ?? []) {
+      const oems = byCustomer.get(v.customer) ?? new Map<string, number>()
+      const oem = v.oem || "Unknown OEM"
+      oems.set(oem, (oems.get(oem) ?? 0) + 1)
+      byCustomer.set(v.customer, oems)
+    }
+    const details: Partial<Record<CustomerName, string>> = {}
+    for (const [cust, oems] of byCustomer) {
+      const list = [...oems].sort((a, b) => b[1] - a[1])
+      details[cust] = list.length === 1 ? list[0][0] : list.map(([o, n]) => `${o} ${n}`).join(" · ")
+    }
+    return details
+  }, [vehicles, category])
+
   // If URL customer is not in this category's roster, fall back to "All"
   const customer = categoryCustomers.includes(urlCustomer as CustomerName) ? urlCustomer : "All"
 
@@ -72,21 +96,19 @@ export function CategoryPage({ category, label }: { category: Category; label: s
           value={customer}
           onChange={setUrlCustomer}
           customers={categoryCustomers}
+          counts={customerCounts}
+          details={customerOems}
         />
       </div>
 
-      <div className="charts-grid">
-        <div className="panel" id="top-5">
-          <div className="panel-header">Top 5 by Avg km/day</div>
-          <div className="panel-body">
-            <TopBottomBarChart vehicles={filteredVehicles} isTop benchmarkVal={benchmark} />
-          </div>
+      <div className="panel" id="avg-km-day">
+        <div className="panel-header">
+          {customer === "All"
+            ? `Avg km/day per Vehicle by Customer (${categoryCustomers.length})`
+            : `Avg km/day by Vehicle (${filteredVehicles.length})`}
         </div>
-        <div className="panel" id="bottom-5">
-          <div className="panel-header">Bottom 5 by Avg km/day</div>
-          <div className="panel-body">
-            <TopBottomBarChart vehicles={filteredVehicles} isTop={false} benchmarkVal={benchmark} />
-          </div>
+        <div className="panel-body">
+          <AvgKmDayChart vehicles={filteredVehicles} benchmarkVal={benchmark} byCustomer={customer === "All"} />
         </div>
       </div>
 

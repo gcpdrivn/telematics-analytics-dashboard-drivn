@@ -10,6 +10,7 @@ export function CustomerSelector({
   includeAll = true,
   customers = ALL_CUSTOMERS,
   counts,
+  details,
 }: {
   value: CrosstabCustomer
   onChange: (c: CrosstabCustomer) => void
@@ -17,6 +18,8 @@ export function CustomerSelector({
   customers?: CustomerName[]
   /** Optional vehicle count per customer, shown in brackets after the name. */
   counts?: Partial<Record<CustomerName, number>>
+  /** Optional text shown in brackets after the name instead of the count (e.g. its OEMs). */
+  details?: Partial<Record<CustomerName, string>>
 }) {
   const options: CrosstabCustomer[] = includeAll ? ["All", ...customers] : customers
 
@@ -25,7 +28,11 @@ export function CustomerSelector({
       {options.map((c) => (
         <button key={c} className={`seg-pill ${value === c ? "active" : ""}`} onClick={() => onChange(c)}>
           {c}
-          {c !== "All" && counts?.[c] !== undefined ? ` (${counts[c]})` : ""}
+          {c !== "All" && details?.[c]
+            ? ` (${details[c]})`
+            : c !== "All" && counts?.[c] !== undefined
+              ? ` (${counts[c]})`
+              : ""}
         </button>
       ))}
     </div>

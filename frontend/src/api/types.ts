@@ -148,6 +148,8 @@ export interface VehicleRecord {
   vehicle_type: "Bus" | "Truck"
   customer: CustomerName
   vehicle_model: string
+  /** The vehicle's OEM from dim_vehicle (e.g. "IPLT", "TATA"); null when not on file. */
+  oem?: string | null
   active_days: number
   total_days: number
   active_rate_pct: number

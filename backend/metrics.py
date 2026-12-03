@@ -190,6 +190,13 @@ def clean_and_join(
     df_clean["Vehicle Model"] = df_clean["Base License Plate"].map(vehicle_model_master).fillna(
         df_clean["Vehicle Model"]
     )
+    # Each vehicle's own OEM (dim_vehicle.oem), for the per-OEM counts beside
+    # each customer on the Trucks page. dim_customer's oem is one line per
+    # customer and can't say which vehicle is which.
+    if "oem" in dim_vehicle.columns:
+        df_clean["Vehicle OEM"] = df_clean["Base License Plate"].map(
+            dim_vehicle.set_index("base_license_plate")["oem"]
+        )
 
     # Only the 3 commercial accounts are in scope -- anything unassigned
     # (or a pilot/test account not in dim_vehicle) is dropped here.
@@ -337,11 +344,20 @@ def build_active_stats(
     veh_type_clubbed = clubbed_vehicle_type(df_clean)
     vol_by_plate = df_clean.groupby("Base License Plate").apply(calc_active_volatility)
 
+    # Hours on the days that count as active (Distance > 0). Daily hours/day
+    # divides by active days, so its numerator must be those same days --
+    # hours from a 0 km day (e.g. a frozen odometer) would otherwise push it
+    # past 24.
+    hours = pd.to_numeric(df_clean["Running Time (in hours)"], errors="coerce")
+    df_clean = df_clean.assign(
+        _active_hours=hours.where(pd.to_numeric(df_clean["Distance"], errors="coerce") > 0)
+    )
     stats = (
         df_clean.groupby(["Base License Plate", "Customer"])
         .agg(
             total_distance=("Distance", "sum"),
             total_hours=("Running Time (in hours)", "sum"),
+            active_hours=("_active_hours", "sum"),
             active_days=("Distance", lambda s: (s > 0).sum()),
             first_date=("Report Date", "min"),
             install_date=("Device Installation Date", "first"),
@@ -356,6 +372,11 @@ def build_active_stats(
         .reset_index()
     )
     stats["vehicle_type"] = stats["Base License Plate"].map(veh_type_clubbed)
+    if "Vehicle OEM" in df_clean.columns:
+        oem_by_plate = df_clean.dropna(subset=["Vehicle OEM"]).groupby("Base License Plate")["Vehicle OEM"].first()
+        stats["vehicle_oem"] = stats["Base License Plate"].map(oem_by_plate)
+    else:
+        stats["vehicle_oem"] = None
 
     active_stats = stats[stats["total_distance"] > 0].copy()
     active_stats["total_days"] = active_stats.apply(
@@ -365,7 +386,7 @@ def build_active_stats(
         lambda r: (r["total_distance"] / r["active_days"]) if r["active_days"] > 0 else 0.0, axis=1
     )
     active_stats["avg_hours_per_day"] = active_stats.apply(
-        lambda r: (r["total_hours"] / r["active_days"]) if r["active_days"] > 0 else 0.0, axis=1
+        lambda r: (r["active_hours"] / r["active_days"]) if r["active_days"] > 0 else 0.0, axis=1
     )
     active_stats["active_rate_pct"] = (active_stats["active_days"] / active_stats["total_days"]) * 100.0
 
@@ -1024,6 +1045,7 @@ def build_vehicle_roster(active_stats: pd.DataFrame) -> list[dict]:
                 "vehicle_type": r["vehicle_type"],
                 "customer": r["Customer"],
                 "vehicle_model": r["vehicle_model"],
+                "oem": None if pd.isna(r.get("vehicle_oem")) else str(r.get("vehicle_oem")).strip(),
                 "active_days": int(r["active_days"]),
                 "total_days": r["total_days"],
                 "active_rate_pct": round(float(r["active_rate_pct"]), 1),

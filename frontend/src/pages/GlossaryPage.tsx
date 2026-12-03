@@ -124,16 +124,12 @@ export function GlossaryPage() {
               "Gap distance is km the odometer shows between two reports that can't be pinned to one day, e.g. while the device was silent. Under Operation = daily distance + gap distance.",
             ],
             [
-              "Mileage (km/SoC)",
-              "Km per 1% of battery, from a fixed benchmark sheet (not the date range). Values of 10+ are dropped as sensor errors.",
+              "Mileage (km/kWh)",
+              "In the Buses and Trucks tables: the vehicle's km ÷ kWh from Fleetx over the last 7 complete days, the same figure as the Energy Efficiency chart. Shown as — when Fleetx has no kWh for those days.",
             ],
             [
               "Avg Mileage (km/kWh)",
               "On the customer cards: the customer's total km ÷ total kWh from Fleetx over the selected dates, counting only days with an energy reading (device-fault days of 1,500+ km left out). Shown as — when Fleetx has no kWh for that customer.",
-            ],
-            [
-              "Est. Daily SoC",
-              "Avg km/day ÷ mileage: the share of a full battery used on a typical active day. Over 100% means more than one charge a day.",
             ],
             ["SoH (State of Health)", "How much charge the battery can still hold compared with when new, in %."],
             [
@@ -151,14 +147,15 @@ export function GlossaryPage() {
       <Section id="page-by-page" title="Page by page">
         <h3 id="lifetime-vs-verified">Total Lifetime Distance vs Verified</h3>
         <p>
-          The <ChartLink to="/#lifetime-distance">header figure</ChartLink> is the sum of each vehicle's latest good
-          odometer reading over the full history, whatever the filters. It only skips readings of 0, above 15 lakh km or
-          the stuck value 20,97,151 km, and takes everything else as it stands.
+          The <ChartLink to="/#lifetime-distance">header figure</ChartLink> is the sum of each vehicle's current
+          odometer, whatever the filters, dated by the latest morning reading. Each vehicle's odometer comes from the
+          daily 08:30 Fleetx reading, the same figure Fleetx shows. If that reading is missing, 0 or 10 lakh km or more,
+          the vehicle's latest good odometer from its daily history is used instead.
         </p>
         <p>
           <b>Verified</b> (on the <ChartLink to="/#kpi-cards">KPI cards</ChartLink>) rebuilds each vehicle's total:
           its first valid reading (or a corrected value from the vehicle master sheet), plus checked km in the selected
-          dates, plus gap distance. It ignores the readings the header skips and any jump or drop of 1,500 km or more
+          dates, plus gap distance. It ignores readings of 0, above 15 lakh km or the stuck value 20,97,151 km, and any jump or drop of 1,500 km or more
           in a day. It does <b>not</b> catch smaller jumps or drops, quiet days during a reset, or a wrong first
           reading unless someone corrects it.
         </p>
@@ -244,9 +241,10 @@ export function GlossaryPage() {
 
         <h3>Buses and Trucks pages</h3>
         <p>
-          <b>Top 5 / Bottom 5</b> (<ChartLink to="/buses#top-5">buses</ChartLink>,{" "}
-          <ChartLink to="/trucks#top-5">trucks</ChartLink>): highest and lowest Avg km/day; the dashed line is the
-          page average. <b>The vehicle table</b> (<ChartLink to="/buses#vehicle-table">buses</ChartLink>,{" "}
+          <b>Avg km/day by Vehicle</b> (<ChartLink to="/buses#avg-km-day">buses</ChartLink>,{" "}
+          <ChartLink to="/trucks#avg-km-day">trucks</ChartLink>): with the &quot;All&quot; customer filter, each
+          customer&apos;s average of its vehicles&apos; Avg km/day; with one customer picked, every vehicle&apos;s Avg
+          km/day. Highest first; the dashed line is the page average. <b>The vehicle table</b> (<ChartLink to="/buses#vehicle-table">buses</ChartLink>,{" "}
           <ChartLink to="/trucks#vehicle-table">trucks</ChartLink>) lists vehicles that drove, least active first.
           Click a header to sort. Less obvious columns:
         </p>

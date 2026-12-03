@@ -12,9 +12,14 @@ type SortKey = keyof Pick<
   | "total_distance"
   | "total_hours"
   | "final_odometer"
-  | "mileage_km_soc"
   | "active_cv_pct"
->
+> | "km_per_kwh"
+
+/** km/kWh over the last 7 complete days -- the same figure as the Energy
+ * Efficiency chart's default window. null = no energy reading in that window. */
+function kmPerKwh(v: VehicleRecord): number | null {
+  return v.energy_windows?.["7"]?.km_per_kwh ?? null
+}
 
 /** No sort/filter exists on the original static page (verified against its
  * client JS) -- this is net-new. The roster is small (<=40 rows), so a
@@ -39,8 +44,8 @@ export function VehicleTable({ vehicles, showType = false }: { vehicles: Vehicle
     if (!sortKey) return filtered
     const copy = [...filtered]
     copy.sort((a, b) => {
-      const av = a[sortKey]
-      const bv = b[sortKey]
+      const av = sortKey === "km_per_kwh" ? kmPerKwh(a) : a[sortKey]
+      const bv = sortKey === "km_per_kwh" ? kmPerKwh(b) : b[sortKey]
       const an = av === null ? -Infinity : (av as number)
       const bn = bv === null ? -Infinity : (bv as number)
       if (typeof an === "string" || typeof bn === "string") {
@@ -108,8 +113,9 @@ export function VehicleTable({ vehicles, showType = false }: { vehicles: Vehicle
             <th onClick={() => headerClick("total_distance")}>Total Distance</th>
             <th onClick={() => headerClick("total_hours")}>Total Hours</th>
             <th onClick={() => headerClick("final_odometer")}>Odometer</th>
-            <th onClick={() => headerClick("mileage_km_soc")}>Mileage (km/SoC)</th>
-            <th>Est. Daily SoC</th>
+            <th onClick={() => headerClick("km_per_kwh")} title="Last 7 complete days">
+              Mileage (km/kWh)
+            </th>
             <th onClick={() => headerClick("active_cv_pct")}>Daily KM Volatility</th>
             <th>30-Day Trend</th>
           </tr>
@@ -143,10 +149,7 @@ export function VehicleTable({ vehicles, showType = false }: { vehicles: Vehicle
                 {v.final_odometer !== null ? `${v.final_odometer.toLocaleString()} km` : "—"}
               </td>
               <td className="mileage-center">
-                {v.mileage_km_soc !== null ? `${v.mileage_km_soc.toFixed(1)} km/SoC` : "—"}
-              </td>
-              <td className="soc-center">
-                {v.est_daily_soc_pct !== null ? `${v.est_daily_soc_pct.toFixed(0)}% SoC/d` : "—"}
+                {kmPerKwh(v) !== null ? `${kmPerKwh(v)!.toFixed(2)} km/kWh` : "—"}
               </td>
               <td className="volatility-center">
                 {v.active_days_count > 1 ? (

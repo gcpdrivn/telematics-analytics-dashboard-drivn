@@ -490,6 +490,15 @@ def _apply_distance_source(df_clean: pd.DataFrame, odometer_df: pd.DataFrame) ->
             fallback_count, len(merged), 100.0 * fallback_count / len(merged),
         )
     df_clean = df_clean.copy()
+    reported = pd.to_numeric(merged["Distance"], errors="coerce")
+    # A frozen odometer (Fleetx's daily report odometer stuck, e.g. DL1PD8664
+    # at 2,12,540.75 from 27 Nov) gives 0 km while Fleetx's trips show the
+    # vehicle driving. Such a day keeps Fleetx's trip km, so it still counts
+    # as active and its km isn't lost.
+    frozen = (resolved.fillna(0) <= 0) & (reported > 0) & (reported < MAX_PLAUSIBLE_DAILY_DISTANCE_KM)
+    if frozen.any():
+        logger.info("%d vehicle-day(s) with 0 odometer km but trip km -- using trip km.", int(frozen.sum()))
+    resolved = resolved.where(~frozen, reported)
     df_clean["Distance"] = resolved.where(resolved.notna(), df_clean["Distance"]).to_numpy()
     # Kept as its own column (never folded into "Distance") -- it isn't
     # attributable to a specific day, so it shouldn't distort daily rates,

@@ -41,15 +41,15 @@ export function CategoryPage({ category, label }: { category: Category; label: s
     return ALL_CUSTOMERS.filter((c) => present.has(c))
   }, [vehicles])
 
-  // Vehicles per customer, and on Trucks each customer's OEMs -- with a
-  // count per OEM when a customer runs more than one.
+  // Vehicles per customer.
   const customerCounts = useMemo(() => {
     const counts: Partial<Record<CustomerName, number>> = {}
     for (const v of vehicles?.vehicles ?? []) counts[v.customer] = (counts[v.customer] ?? 0) + 1
     return counts
   }, [vehicles])
+  // Each customer's OEM in place of a plain count, e.g. "FreshBus (Azad)";
+  // a count per OEM only when there are several: "ZingBus (Azad 7 · JBM 3)".
   const customerOems = useMemo(() => {
-    if (category !== "Truck") return undefined
     const byCustomer = new Map<CustomerName, Map<string, number>>()
     for (const v of vehicles?.vehicles ?? []) {
       const oems = byCustomer.get(v.customer) ?? new Map<string, number>()

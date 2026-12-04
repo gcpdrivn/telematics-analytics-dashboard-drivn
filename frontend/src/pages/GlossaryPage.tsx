@@ -242,9 +242,8 @@ export function GlossaryPage() {
         <h3>Buses and Trucks pages</h3>
         <p>
           <b>Avg km/day by Vehicle</b> (<ChartLink to="/buses#avg-km-day">buses</ChartLink>,{" "}
-          <ChartLink to="/trucks#avg-km-day">trucks</ChartLink>): with the &quot;All&quot; customer filter, each
-          customer&apos;s average of its vehicles&apos; Avg km/day; with one customer picked, every vehicle&apos;s Avg
-          km/day. Highest first; the dashed line is the page average. <b>The vehicle table</b> (<ChartLink to="/buses#vehicle-table">buses</ChartLink>,{" "}
+          <ChartLink to="/trucks#avg-km-day">trucks</ChartLink>): every vehicle&apos;s Avg km/day (plate on
+          hover), each dot in its customer&apos;s colour (legend on the &quot;All&quot; filter). Highest first; the dashed line is the page average. <b>The vehicle table</b> (<ChartLink to="/buses#vehicle-table">buses</ChartLink>,{" "}
           <ChartLink to="/trucks#vehicle-table">trucks</ChartLink>) lists vehicles that drove, least active first.
           Click a header to sort. Less obvious columns:
         </p>

@@ -103,12 +103,10 @@ export function CategoryPage({ category, label }: { category: Category; label: s
 
       <div className="panel" id="avg-km-day">
         <div className="panel-header">
-          {customer === "All"
-            ? `Avg km/day per Vehicle by Customer (${categoryCustomers.length})`
-            : `Avg km/day by Vehicle (${filteredVehicles.length})`}
+          Avg km/day by Vehicle ({filteredVehicles.length})
         </div>
         <div className="panel-body">
-          <AvgKmDayChart vehicles={filteredVehicles} benchmarkVal={benchmark} byCustomer={customer === "All"} />
+          <AvgKmDayChart vehicles={filteredVehicles} benchmarkVal={benchmark} colorByCustomer={customer === "All"} />
         </div>
       </div>
 

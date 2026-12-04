@@ -1,67 +1,67 @@
 import Plot from "../plotly-shim"
 import type { VehicleRecord } from "../api/types"
+import { ALL_CUSTOMERS, CUSTOMER_COLORS } from "./CustomerCharts/colors"
 
 /** Same height whatever the number of rows, so a large customer doesn't stretch the panel. */
 const CHART_HEIGHT = 340
+const FALLBACK_COLOR = "#5cb030"
 
 /** Every vehicle's avg km/day as one scatter: km/day on the x-axis, one row
- * per vehicle on the y-axis (highest at the top, plate and value on hover). The
- * dashed line is the page average. Replaces the separate Top 5 / Bottom 5
- * charts. */
+ * per vehicle on the y-axis (highest at the top, plate and value on hover).
+ * The dashed line is the page average. Each dot takes its customer's colour,
+ * the same colours as the Battery SoH vs Odometer chart; `colorByCustomer`
+ * (the "All" customer filter) adds the legend. */
 export function AvgKmDayChart({
   vehicles,
   benchmarkVal,
-  byCustomer = false,
+  colorByCustomer = false,
 }: {
   vehicles: VehicleRecord[]
   benchmarkVal: number
-  /** One dot per customer: the mean of its vehicles' avg km/day (the same
-   * method as the page average), for the "All" customer filter. */
-  byCustomer?: boolean
+  colorByCustomer?: boolean
 }) {
-  type Row = { label: string; value: number; detail: string }
-  let rows: Row[]
-  if (byCustomer) {
-    const groups = new Map<string, number[]>()
-    for (const v of vehicles) groups.set(v.customer, [...(groups.get(v.customer) ?? []), v.avg_km_per_day])
-    rows = [...groups].map(([cust, vals]) => ({
-      label: `${cust} (${vals.length})`,
-      value: vals.reduce((a, b) => a + b, 0) / vals.length,
-      detail: `${vals.length} vehicle${vals.length === 1 ? "" : "s"}`,
-    }))
-  } else {
-    rows = vehicles.map((v) => ({ label: v.plate, value: v.avg_km_per_day, detail: v.customer }))
-  }
   // Plotly draws the first category at the bottom, so ascending puts the highest on top.
-  rows.sort((a, b) => a.value - b.value)
-  const n = rows.length
-  const xMax = Math.max(benchmarkVal, ...rows.map((r) => r.value), 1) * 1.08
+  const sorted = [...vehicles].sort((a, b) => a.avg_km_per_day - b.avg_km_per_day)
+  const n = sorted.length
+  const rank = new Map(sorted.map((v, i) => [v.plate, n - i]))
+  const xMax = Math.max(benchmarkVal, ...sorted.map((v) => v.avg_km_per_day), 1) * 1.08
+  const size = n > 40 ? 10 : 12
+
+  // Every dot takes its customer's colour (one customer picked = one colour).
+  const known = new Set<string>(ALL_CUSTOMERS)
+  const groups: { name: string; color: string; rows: VehicleRecord[] }[] = [
+    ...ALL_CUSTOMERS.map((c) => ({
+      name: c as string,
+      color: CUSTOMER_COLORS[c],
+      rows: sorted.filter((v) => v.customer === c),
+    })),
+    { name: "Other", color: FALLBACK_COLOR, rows: sorted.filter((v) => !known.has(v.customer)) },
+  ].filter((g) => g.rows.length > 0)
 
   return (
     <Plot
-      data={[
-        {
-          type: "scatter",
-          mode: "markers",
-          x: rows.map((r) => r.value),
-          y: rows.map((r) => r.label),
-          marker: { color: "#5cb030", size: byCustomer ? 13 : n > 40 ? 7 : 9, line: { color: "#ffffff", width: 1 } },
-          customdata: rows.map((r, i) => [r.detail, n - i]),
-          hovertemplate:
-            "<b>%{y}</b><br>%{customdata[0]}<br>Avg %{x:.0f} km/day" +
-            (byCustomer ? " per vehicle" : "") +
-            "<br>Rank %{customdata[1]} of " +
-            n +
-            "<extra></extra>",
-        },
-      ]}
+      data={groups.map((g) => ({
+        type: "scatter" as const,
+        mode: "markers" as const,
+        name: g.name,
+        x: g.rows.map((v) => v.avg_km_per_day),
+        y: g.rows.map((v) => v.plate),
+        marker: { color: g.color, size, line: { color: "#ffffff", width: 1 } },
+        customdata: g.rows.map((v) => [v.customer, rank.get(v.plate) ?? 0]),
+        hovertemplate:
+          "<b>%{y}</b><br>%{customdata[0]}<br>Avg %{x:.0f} km/day<br>Rank %{customdata[1]} of " +
+          n +
+          "<extra></extra>",
+      }))}
       layout={{
-        margin: { l: byCustomer ? 20 : 30, r: 20, t: 30, b: 45 },
-        height: CHART_HEIGHT,
-        showlegend: false,
+        margin: { l: 30, r: 20, t: colorByCustomer ? 60 : 30, b: 45 },
+        height: CHART_HEIGHT + (colorByCustomer ? 30 : 0),
+        showlegend: colorByCustomer,
+        legend: { orientation: "h", x: 0, y: 1.08, yanchor: "bottom", font: { size: 12 } },
         xaxis: {
           title: { text: "Avg km/day" },
-          range: [0, xMax],
+          // A little room left of 0 so a 0 km/day dot isn't cut in half.
+          range: [-xMax * 0.015, xMax],
           gridcolor: "rgba(148,163,184,0.18)",
           zeroline: false,
           side: "bottom",
@@ -69,12 +69,12 @@ export function AvgKmDayChart({
         },
         yaxis: {
           type: "category",
-          // Vehicle plates show on hover only; customer names stay on the "All" view.
-          showticklabels: byCustomer,
-          tickfont: { size: 12 },
-          automargin: true,
-          showgrid: byCustomer,
-          gridcolor: "rgba(148,163,184,0.12)",
+          // One shared, value-sorted order across every customer's trace.
+          categoryorder: "array",
+          categoryarray: sorted.map((v) => v.plate),
+          // Vehicle plates show on hover only.
+          showticklabels: false,
+          showgrid: false,
           range: [-0.7, n - 0.3],
           fixedrange: true,
         },

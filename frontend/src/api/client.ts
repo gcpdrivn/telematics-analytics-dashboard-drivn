@@ -30,16 +30,60 @@ function getJSON<T>(path: string): Promise<T> {
     return cached.promise as Promise<T>
   }
 
-  const promise = fetch(path).then((res) => {
-    if (!res.ok) {
+  const promise = fetchWithRetry(path)
+    .then((res) => {
+      if (!res.ok) {
+        throw new Error(`${path} -> ${res.status} ${res.statusText}`)
+      }
+      return res.json()
+    })
+    .catch((err) => {
       cache.delete(path)
-      throw new Error(`${path} -> ${res.status} ${res.statusText}`)
-    }
-    return res.json()
-  })
+      throw err
+    })
 
   cache.set(path, { promise, expiresAt: Date.now() + CACHE_TTL_MS })
   return promise as Promise<T>
+}
+
+/** A page fires several API calls at once; for a new date range each one
+ * makes the backend compute. Letting only a few run at a time keeps any
+ * single call from queueing behind all the others past Netlify's proxy
+ * timeout (the backend shares the work for identical ranges anyway). */
+const MAX_CONCURRENT_REQUESTS = 4
+let activeRequests = 0
+const waiting: Array<() => void> = []
+
+async function limited<T>(task: () => Promise<T>): Promise<T> {
+  if (activeRequests >= MAX_CONCURRENT_REQUESTS) {
+    await new Promise<void>((resolve) => waiting.push(resolve))
+  }
+  activeRequests++
+  try {
+    return await task()
+  } finally {
+    activeRequests--
+    waiting.shift()?.()
+  }
+}
+
+/** One retry, after a short pause, when the proxy times out (504), the
+ * backend is briefly unavailable (502/503), or the request fails outright
+ * ("Failed to fetch"). By the retry the backend has usually finished and
+ * cached the result, so the second attempt is fast. Other errors (4xx, 500)
+ * are returned as-is. */
+const RETRY_STATUSES = new Set([502, 503, 504])
+const RETRY_DELAY_MS = 2_500
+
+async function fetchWithRetry(path: string): Promise<Response> {
+  try {
+    const res = await limited(() => fetch(path))
+    if (!RETRY_STATUSES.has(res.status)) return res
+  } catch {
+    // network failure -- fall through to the single retry
+  }
+  await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+  return limited(() => fetch(path))
 }
 
 /** Absent (null) means "full available range" -- matches the backend's own

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
 
 from backend import data_loader, metrics
@@ -26,4 +27,25 @@ def kpi_summary(
     kpi_scopes = metrics.build_kpi_scopes(
         active_stats, ctx["dim_customer"], ctx["observation_days"], customers_all
     )
-    return kpi_scopes[scope]
+    out = kpi_scopes[scope]
+
+    # The fleet tile also counts vehicles with no km yet; only
+    # the count and its breakdown change, never an average or total.
+    # A no-op unless LOCAL_SHOW_NO_KM_VEHICLES=1.
+    no_km = data_loader.no_km_vehicles()
+    if scope in ("Bus", "Truck"):
+        no_km = no_km[no_km["vehicle_type"] == scope]
+        active_stats = active_stats[active_stats["vehicle_type"] == scope]
+    if not no_km.empty:
+        fleet = pd.concat(
+            [active_stats[["Base License Plate", "Customer", "vehicle_type"]],
+             no_km[["Base License Plate", "Customer", "vehicle_type"]]],
+            ignore_index=True,
+        )
+        out = dict(out)
+        out["total_vehicles"] = len(fleet)
+        out["fleet_breakdown"], out["fleet_prior"] = metrics._fleet_breakdown_and_prior(
+            fleet, scope, ctx["dim_customer"]
+        )
+        out["no_km_count"] = len(no_km)
+    return out

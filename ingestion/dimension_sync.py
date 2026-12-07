@@ -50,6 +50,7 @@ CUSTOMER_TAGS = {
     "FLYTTA": "Flytta",
     "JULEH": "Juleh",
     "JULEH MOBILITY": "Juleh",
+    "NEW VERMA TRAVELS": "New Verma Travels",
 }
 
 # Default dim_customer attributes. Only used to fill a customer that's new or
@@ -65,6 +66,10 @@ CUSTOMER_DEFAULTS = {
     "Enviiirowheels": {"oem": "SANY (Truck)", "routes_description": None},
     "Flytta": {"oem": "IPL / ELECTRIQ (Truck)", "routes_description": None},
     "Juleh": {"oem": "Eicher (Bus)", "routes_description": None},
+    "New Verma Travels": {"oem": "ELECTRIQ (Bus)", "routes_description": "Bhopal - Chhindwara"},
+    # Untagged vehicles, added by hand (a vehicle with no tag is never added
+    # automatically -- see plan_vehicles).
+    "Unknown Customer": {"oem": "Unknown", "routes_description": "No customer tag in Fleetx"},
 }
 
 VEHICLE_COLUMNS = [

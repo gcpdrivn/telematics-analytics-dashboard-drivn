@@ -34,24 +34,27 @@ export function CategoryPage({ category, label }: { category: Category; label: s
     }
   }, [category, range.start, range.end])
 
+  // Vehicles with no km yet (empty unless the backend sends them). Listed and counted, but never in the chart or benchmark.
+  const noKm = useMemo(() => vehicles?.no_km_vehicles ?? [], [vehicles])
+
   // Available customers for this category (preserving ALL_CUSTOMERS order)
   const categoryCustomers = useMemo(() => {
     if (!vehicles) return []
-    const present = new Set(vehicles.vehicles.map((v) => v.customer))
+    const present = new Set([...vehicles.vehicles, ...noKm].map((v) => v.customer))
     return ALL_CUSTOMERS.filter((c) => present.has(c))
-  }, [vehicles])
+  }, [vehicles, noKm])
 
   // Vehicles per customer.
   const customerCounts = useMemo(() => {
     const counts: Partial<Record<CustomerName, number>> = {}
-    for (const v of vehicles?.vehicles ?? []) counts[v.customer] = (counts[v.customer] ?? 0) + 1
+    for (const v of [...(vehicles?.vehicles ?? []), ...noKm]) counts[v.customer] = (counts[v.customer] ?? 0) + 1
     return counts
-  }, [vehicles])
+  }, [vehicles, noKm])
   // Each customer's OEM in place of a plain count, e.g. "FreshBus (Azad)";
   // a count per OEM only when there are several: "ZingBus (Azad 7 · JBM 3)".
   const customerOems = useMemo(() => {
     const byCustomer = new Map<CustomerName, Map<string, number>>()
-    for (const v of vehicles?.vehicles ?? []) {
+    for (const v of [...(vehicles?.vehicles ?? []), ...noKm]) {
       const oems = byCustomer.get(v.customer) ?? new Map<string, number>()
       const oem = v.oem || "Unknown OEM"
       oems.set(oem, (oems.get(oem) ?? 0) + 1)
@@ -63,7 +66,7 @@ export function CategoryPage({ category, label }: { category: Category; label: s
       details[cust] = list.length === 1 ? list[0][0] : list.map(([o, n]) => `${o} ${n}`).join(" · ")
     }
     return details
-  }, [vehicles, category])
+  }, [vehicles, noKm, category])
 
   // If URL customer is not in this category's roster, fall back to "All"
   const customer = categoryCustomers.includes(urlCustomer as CustomerName) ? urlCustomer : "All"
@@ -73,6 +76,10 @@ export function CategoryPage({ category, label }: { category: Category; label: s
     if (customer === "All") return vehicles.vehicles
     return vehicles.vehicles.filter((v) => v.customer === customer)
   }, [vehicles, customer])
+  const filteredNoKm = useMemo(
+    () => (customer === "All" ? noKm : noKm.filter((v) => v.customer === customer)),
+    [noKm, customer]
+  )
 
   const benchmark = useMemo(() => {
     if (!filteredVehicles.length) return 0
@@ -112,9 +119,10 @@ export function CategoryPage({ category, label }: { category: Category; label: s
 
       <div className="panel" id="vehicle-table">
         <div className="panel-header">
-          {label} {customer !== "All" ? `· ${customer}` : ""} ({filteredVehicles.length}) — {below80Count} below 80% active
+          {label} {customer !== "All" ? `· ${customer}` : ""} ({filteredVehicles.length + filteredNoKm.length}) — {below80Count} below 80% active
+          {filteredNoKm.length > 0 && ` · ${filteredNoKm.length} with no km yet`}
         </div>
-        <VehicleTable vehicles={filteredVehicles} />
+        <VehicleTable vehicles={filteredVehicles} noKmVehicles={filteredNoKm} />
       </div>
     </>
   )

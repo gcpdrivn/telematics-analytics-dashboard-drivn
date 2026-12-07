@@ -61,6 +61,7 @@ export function KpiCards({
           <div className="kpi-num">{kpi.total_vehicles}</div>
           {!hideFleetBreakdown && <div className="kpi-sub">{kpi.fleet_breakdown}</div>}
           <div className="kpi-prior">{kpi.fleet_prior}</div>
+          {!!kpi.no_km_count && <div className="kpi-prior">incl. {kpi.no_km_count} with no km yet</div>}
         </div>
 
         {!hidePeak && <PeakCard kpi={kpi} />}
@@ -95,6 +96,7 @@ export function KpiCards({
         <div className="kpi-num">{kpi.total_vehicles}</div>
         {!hideFleetBreakdown && <div className="kpi-sub">{kpi.fleet_breakdown}</div>}
         <div className="kpi-prior">{kpi.fleet_prior}</div>
+        {!!kpi.no_km_count && <div className="kpi-prior">incl. {kpi.no_km_count} with no km yet</div>}
       </div>
 
       {!hidePeak && <PeakCard kpi={kpi} />}

@@ -55,11 +55,19 @@ _CUSTOMER_REGISTRY = [
     _CustomerConfig("Enviiirowheels", "Truck"),
     _CustomerConfig("Flytta", "Truck"),
     _CustomerConfig("Juleh", "Bus"),
+    _CustomerConfig("New Verma Travels", "Bus"),  # 4 ELECTRIQ buses, added 7 Dec 2026
+    # Fleetx vehicles with no customer tag (added 7 Dec 2026), each shown
+    # under its own Fleetx type (Bus or Truck) -- see MIXED_CUSTOMERS.
+    # "Truck" is only its default where one type is needed.
+    _CustomerConfig("Unknown Customer", "Truck"),
 ]
 
 CUSTOMERS = [c.name for c in _CUSTOMER_REGISTRY]
 FIXED_FLEET_SIZE = {c.name: c.fixed_fleet_size for c in _CUSTOMER_REGISTRY if c.fixed_fleet_size is not None}
 TRUCK_CUSTOMERS = {c.name for c in _CUSTOMER_REGISTRY if c.category == "Truck"}
+# Customers whose vehicles can be buses or trucks: listed with the buses and
+# with the trucks, counting only that type, and left out where they have none.
+MIXED_CUSTOMERS = {"Unknown Customer"}
 
 DOW_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -427,18 +435,33 @@ def _fleet_breakdown_and_prior(
     routes = dim_customer.set_index("customer_name")["routes_description"].to_dict()
     n_veh = len(sub_fleet)
 
-    def counts_str(customers: list[str]) -> str:
-        return ", ".join(f"{c}: {int(counts.get(c, 0))}" for c in customers)
+    by_type = (
+        sub_fleet.groupby(["Customer", "vehicle_type"]).size()
+        if "vehicle_type" in sub_fleet.columns else pd.Series(dtype=int)
+    )
 
-    bus_customers = [c for c in CUSTOMERS if c not in TRUCK_CUSTOMERS]
+    def count(c: str, vtype: str) -> int:
+        if c in MIXED_CUSTOMERS:
+            return int(by_type.get((c, vtype), 0))
+        return int(counts.get(c, 0))
+
+    def counts_str(customers: list[str], vtype: str) -> str:
+        return ", ".join(
+            f"{c}: {count(c, vtype)}" for c in customers if c not in MIXED_CUSTOMERS or count(c, vtype) > 0
+        )
+
+    bus_customers = [c for c in CUSTOMERS if c not in TRUCK_CUSTOMERS or c in MIXED_CUSTOMERS]
     truck_customers = [c for c in CUSTOMERS if c in TRUCK_CUSTOMERS]
 
     if scope_key == "Bus":
-        breakdown = f"{n_veh} Buses ({counts_str(bus_customers)})"
+        breakdown = f"{n_veh} Buses ({counts_str(bus_customers, 'Bus')})"
         prior = "100% Intercity Commercial Fleet"
     elif scope_key == "Truck":
-        breakdown = f"{n_veh} Trucks ({counts_str(truck_customers)})"
-        present_routes = [routes[c] for c in truck_customers if counts.get(c, 0) > 0 and pd.notna(routes.get(c))]
+        breakdown = f"{n_veh} Trucks ({counts_str(truck_customers, 'Truck')})"
+        present_routes = [
+            routes[c] for c in truck_customers
+            if c not in MIXED_CUSTOMERS and counts.get(c, 0) > 0 and pd.notna(routes.get(c))
+        ]
         prior = f"{n_veh} Active Commercial Trucks" + (
             f" ({', '.join(present_routes)} Route)" if present_routes else ""
         )
@@ -446,8 +469,8 @@ def _fleet_breakdown_and_prior(
         n_bus = int((sub_fleet["vehicle_type"] == "Bus").sum())
         n_truck = int((sub_fleet["vehicle_type"] == "Truck").sum())
         breakdown = (
-            f"{n_bus} Buses ({counts_str(bus_customers)}) • "
-            f"{n_truck} Trucks ({counts_str(truck_customers)})"
+            f"{n_bus} Buses ({counts_str(bus_customers, 'Bus')}) • "
+            f"{n_truck} Trucks ({counts_str(truck_customers, 'Truck')})"
         )
         if scope_key == "customers":
             prior = f"{n_bus} Buses • {n_truck} Trucks"

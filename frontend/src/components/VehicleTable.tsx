@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import type { VehicleRecord } from "../api/types"
+import type { NoKmVehicle, VehicleRecord } from "../api/types"
 import { Sparkline } from "./Sparkline"
 
 type SortKey = keyof Pick<
@@ -24,7 +24,18 @@ function kmPerKwh(v: VehicleRecord): number | null {
 /** No sort/filter exists on the original static page (verified against its
  * client JS) -- this is net-new. The roster is small (<=40 rows), so a
  * client-side sort is simplest, no backend round-trip needed. */
-export function VehicleTable({ vehicles, showType = false }: { vehicles: VehicleRecord[]; showType?: boolean }) {
+const NO_KM = "No km yet"
+
+export function VehicleTable({
+  vehicles,
+  noKmVehicles = [],
+  showType = false,
+}: {
+  vehicles: VehicleRecord[]
+  /** Vehicles with no km yet, always listed after the rest. */
+  noKmVehicles?: NoKmVehicle[]
+  showType?: boolean
+}) {
   const [sortKey, setSortKey] = useState<SortKey | null>(null)
   const [sortDir, setSortDir] = useState<1 | -1>(1)
   const [search, setSearch] = useState("")
@@ -39,6 +50,19 @@ export function VehicleTable({ vehicles, showType = false }: { vehicles: Vehicle
         v.vehicle_model.toLowerCase().includes(q)
     )
   }, [vehicles, search])
+
+  const noKmRows = useMemo(() => {
+    if (!search.trim()) return noKmVehicles
+    const q = search.trim().toLowerCase()
+    return noKmVehicles.filter(
+      (v) =>
+        v.plate.toLowerCase().includes(q) ||
+        v.customer.toLowerCase().includes(q) ||
+        (v.vehicle_model ?? "").toLowerCase().includes(q)
+    )
+  }, [noKmVehicles, search])
+  const totalCount = vehicles.length + noKmVehicles.length
+  const shownCount = filtered.length + noKmRows.length
 
   const rows = useMemo(() => {
     if (!sortKey) return filtered
@@ -96,7 +120,8 @@ export function VehicleTable({ vehicles, showType = false }: { vehicles: Vehicle
           />
         </div>
         <div className="muted" style={{ fontSize: "0.8rem" }}>
-          {search.trim() ? `Showing ${rows.length} of ${vehicles.length} vehicles` : `${vehicles.length} vehicles`}
+          {search.trim() ? `Showing ${shownCount} of ${totalCount} vehicles` : `${totalCount} vehicles`}
+          {noKmVehicles.length > 0 && ` · ${noKmVehicles.length} with no km yet`}
         </div>
       </div>
       <table>
@@ -174,6 +199,34 @@ export function VehicleTable({ vehicles, showType = false }: { vehicles: Vehicle
                   }
                 />
               </td>
+            </tr>
+          ))}
+          {noKmRows.map((v) => (
+            <tr key={v.plate} className="row-no-km">
+              <td className="rank-cell">—</td>
+              <td className="plate-cell">{v.plate}</td>
+              {showType && (
+                <td>
+                  <span className={`type-pill ${v.vehicle_type === "Bus" ? "bus" : "truck"}`}>
+                    {v.vehicle_type}
+                  </span>
+                </td>
+              )}
+              <td style={{ fontWeight: 600, color: "var(--accent-brand)" }}>{v.customer}</td>
+              <td>{v.vehicle_model ?? NO_KM}</td>
+              <td className="no-km-cell" style={{ textAlign: "center" }}>{NO_KM}</td>
+              <td className="no-km-cell" style={{ textAlign: "right" }}>{NO_KM}</td>
+              <td className="no-km-cell" style={{ textAlign: "right" }}>{NO_KM}</td>
+              <td className="no-km-cell" style={{ textAlign: "right" }}>{NO_KM}</td>
+              <td className="no-km-cell" style={{ textAlign: "right" }}>{NO_KM}</td>
+              {v.final_odometer !== null ? (
+                <td style={{ textAlign: "right", fontWeight: 600 }}>{v.final_odometer.toLocaleString()} km</td>
+              ) : (
+                <td className="no-km-cell" style={{ textAlign: "right" }}>{NO_KM}</td>
+              )}
+              <td className="no-km-cell mileage-center">{NO_KM}</td>
+              <td className="no-km-cell volatility-center">{NO_KM}</td>
+              <td className="no-km-cell" style={{ textAlign: "center" }}>{NO_KM}</td>
             </tr>
           ))}
         </tbody>

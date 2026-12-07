@@ -281,6 +281,49 @@ def morning_odometer_total() -> dict | None:
     }
 
 
+# 7 Dec 2026: list vehicles that have never had any km (e.g. a dashcam-only
+# truck) in the fleet tile and the Buses/Trucks table, marked "No km yet".
+# They are returned separately from active_stats, so every average, chart
+# and total keeps using only vehicles with km. On only when
+# LOCAL_SHOW_NO_KM_VEHICLES=1 is set (local .env, and on Cloud Run since
+# 7 Dec 2026 -- the name predates that).
+SHOW_NO_KM_VEHICLES = os.environ.get("LOCAL_SHOW_NO_KM_VEHICLES", "").strip() == "1"
+
+
+def no_km_vehicles() -> pd.DataFrame:
+    """Vehicles in dim_vehicle (one of the dashboard's customers) with no km
+    on any day so far. Same column names as active_stats where they exist.
+    Empty unless LOCAL_SHOW_NO_KM_VEHICLES=1."""
+    cols = ["Base License Plate", "Customer", "vehicle_type", "vehicle_model", "vehicle_oem", "final_odometer"]
+    if not SHOW_NO_KM_VEHICLES:
+        return pd.DataFrame(columns=cols)
+    ctx = get_clean_context()  # lifetime: "no km yet" means none on any day
+    dim = ctx["dim_vehicle"]
+    if "is_active" in dim.columns:
+        dim = dim[dim["is_active"].fillna(True).astype(bool)]
+    dim = dim[dim["customer_name"].isin(metrics.CUSTOMERS)]
+    dim = dim[~dim["base_license_plate"].isin(set(ctx["active_stats"]["Base License Plate"]))]
+    dim = dim.drop_duplicates("base_license_plate")
+    out = pd.DataFrame({
+        "Base License Plate": dim["base_license_plate"].to_numpy(),
+        "Customer": dim["customer_name"].to_numpy(),
+        "vehicle_type": dim["vehicle_type"].to_numpy(),
+        "vehicle_model": dim["vehicle_model"].to_numpy(),
+        "vehicle_oem": dim["oem"].to_numpy() if "oem" in dim.columns else None,
+    })
+    # Odometer = the morning Fleetx reading, when there is one.
+    soh = get_soh_odometer()
+    if not soh.empty and "odometer_km" in soh:
+        odo = pd.to_numeric(
+            out["Base License Plate"].map(soh.drop_duplicates("base_license_plate").set_index("base_license_plate")["odometer_km"]),
+            errors="coerce",
+        )
+        out["final_odometer"] = odo.where((odo > 0) & (odo < MAX_PLAUSIBLE_ODOMETER_KM))
+    else:
+        out["final_odometer"] = float("nan")
+    return out[cols].sort_values(["Customer", "Base License Plate"]).reset_index(drop=True)
+
+
 class _TTLCache:
     def __init__(self, ttl_seconds: float):
         self._ttl = ttl_seconds
@@ -418,6 +461,10 @@ def _load_all() -> dict[str, pd.DataFrame]:
     if extra_util is not None and extra_dim is not None:
         raw_df = pd.concat([raw_df, extra_util.rename(columns=_UTILIZATION_RENAMES)], ignore_index=True)
         dim_vehicle = pd.concat([dim_vehicle, extra_dim], ignore_index=True)
+        extra_cust = _extra("dim_customer")  # customers not in BigQuery yet
+        if extra_cust is not None:
+            extra_cust = extra_cust[~extra_cust["customer_name"].isin(dim_customer["customer_name"])]
+            dim_customer = pd.concat([dim_customer, extra_cust], ignore_index=True)
         if odometer_df is not None and extra_odo is not None:
             odometer_df = pd.concat(
                 [odometer_df, extra_odo[list(_ODOMETER_RESOLVED_RENAMES)].rename(columns=_ODOMETER_RESOLVED_RENAMES)],

@@ -20,6 +20,8 @@ export type CustomerName =
   | "Enviiirowheels"
   | "Flytta"
   | "Juleh"
+  | "New Verma Travels"
+  | "Unknown Customer"
 export type CrosstabCustomer = "All" | CustomerName
 
 export interface KpiSummary {
@@ -42,6 +44,8 @@ export interface KpiSummary {
   peak_num: string
   peak_sub: string
   peak_prior: string
+  /** How many of total_vehicles have no km yet. */
+  no_km_count?: number
 }
 
 export interface CustomerProfile {
@@ -197,6 +201,19 @@ export interface VehiclesResponse {
   benchmark_mean_km_day: number
   benchmark_mean_hrs_day: number
   vehicles: VehicleRecord[]
+  /** Vehicles with no km yet (absent unless the backend has
+   * LOCAL_SHOW_NO_KM_VEHICLES=1). Kept apart from `vehicles` so no
+   * average or chart counts them. */
+  no_km_vehicles?: NoKmVehicle[]
+}
+
+export interface NoKmVehicle {
+  plate: string
+  vehicle_type: "Bus" | "Truck"
+  customer: CustomerName
+  vehicle_model: string | null
+  oem: string | null
+  final_odometer: number | null
 }
 
 export interface TrajectoryVehicle {

@@ -199,6 +199,9 @@ tr:hover td { background: var(--bg-subtle); }
 tr.row-below-80 td { background: rgba(224, 36, 36, 0.055) !important; }
 tr.row-below-80 td:first-child { border-left: 4px solid var(--color-bottom); font-weight: 700; }
 tr.row-below-80:hover td { background: rgba(224, 36, 36, 0.12) !important; }
+/* Vehicles with no km yet (listed after the rest). */
+tr.row-no-km td:first-child { border-left: 4px solid var(--border-strong); }
+tr.row-no-km td.no-km-cell { color: var(--text-muted, #94a3b8); font-style: italic; font-size: 0.78rem; white-space: nowrap; }
 [data-theme="dark"] tr.row-below-80 td { background: rgba(248, 113, 113, 0.10) !important; }
 [data-theme="dark"] tr.row-below-80:hover td { background: rgba(248, 113, 113, 0.18) !important; }
 

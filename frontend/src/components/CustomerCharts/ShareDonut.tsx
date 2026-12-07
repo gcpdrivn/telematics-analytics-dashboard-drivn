@@ -12,6 +12,8 @@ const DONUT_COLORS: Record<CustomerName, string> = {
   Enviiirowheels: "#0e9aa7",
   Flytta: "#ec4899",
   Juleh: "#94a3b8",
+  "New Verma Travels": "#4f46e5",
+  "Unknown Customer": "#cbd5e1",
 }
 
 /** Value colours: the slice colour, darkened where it is too light to read. */
@@ -21,6 +23,7 @@ const VALUE_COLORS: Partial<Record<CustomerName, string>> = {
   Enviiirowheels: "#0b7c86",
   Flytta: "#db2777",
   Juleh: "#64748b",
+  "Unknown Customer": "#64748b",
 }
 
 function fmtPct(v: number): string {

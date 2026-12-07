@@ -5,6 +5,12 @@ import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "./colors"
 
 type VehicleTypeFilter = "All" | "Bus" | "Truck"
 
+// Readings that can't be real (device fault), left off the chart entirely so
+// one bad point doesn't stretch the axis: SoH below 50% or an odometer of
+// 10 lakh km or more. Same limits as backend/metrics.py's
+// SOH_MIN_PLAUSIBLE_PCT and SOH_ODOMETER_MAX_PLAUSIBLE_KM.
+const isDeviceFault = (r: SohOdometerPoint) => r.soh_pct < 50 || r.odometer_km >= 1_000_000
+
 const TYPE_OPTIONS: { value: VehicleTypeFilter; label: string }[] = [
   { value: "All", label: "All vehicles" },
   { value: "Bus", label: "Buses" },
@@ -22,8 +28,7 @@ function formatIst(iso: string | null): string {
  * the page's customer filter and this chart's own Bus/Truck pills; within
  * that, clicking a legend entry hides/shows a customer (double-click
  * isolates it). Shape carries vehicle type (circle = bus, diamond = truck);
- * flagged readings (implausible SoH/odometer, flat 100% default, device
- * reset) are left off the plot and listed under it; the table keeps them. */
+ * a hollow marker is a flagged reading -- hover says why. */
 export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse; customer: CrosstabCustomer }) {
   const [vehicleType, setVehicleType] = useState<VehicleTypeFilter>("All")
   const [showTable, setShowTable] = useState(false)
@@ -31,13 +36,12 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
   const matches = (r: { customer: string; vehicle_type: string }) =>
     (customer === "All" || r.customer === customer) && (vehicleType === "All" || r.vehicle_type === vehicleType)
 
-  const points = useMemo(() => data.rows.filter(matches), [data, customer, vehicleType])
-  const plotted = useMemo(() => points.filter((r) => !r.flagged), [points])
-  const flagged = useMemo(() => points.filter((r) => r.flagged), [points])
+  const points = useMemo(() => data.rows.filter((r) => matches(r) && !isDeviceFault(r)), [data, customer, vehicleType])
+  const hidden = useMemo(() => data.rows.filter((r) => matches(r) && isDeviceFault(r)), [data, customer, vehicleType])
   const missing = useMemo(() => data.missing_soh.filter(matches), [data, customer, vehicleType])
 
   // Fixed roster order, so a customer keeps its color and legend slot however the filters change.
-  const traces = ALL_CUSTOMERS.map((c) => ({ c, rows: plotted.filter((r) => r.customer === c) }))
+  const traces = ALL_CUSTOMERS.map((c) => ({ c, rows: points.filter((r) => r.customer === c) }))
     .filter((t) => t.rows.length > 0)
     .map(({ c, rows }) => {
       const color = CUSTOMER_COLORS[c]
@@ -50,8 +54,8 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
         marker: {
           size: 11,
           color,
-          symbol: rows.map((r) => (r.vehicle_type === "Truck" ? "diamond" : "circle")),
-          line: { width: 1.5, color: "#ffffff" },
+          symbol: rows.map((r) => (r.vehicle_type === "Truck" ? "diamond" : "circle") + (r.flagged ? "-open" : "")),
+          line: { width: rows.map((r) => (r.flagged ? 2 : 1.5)), color: rows.map((r) => (r.flagged ? color : "#ffffff")) },
         },
         customdata: rows.map((r) => [
           r.plate,
@@ -66,6 +70,7 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
       }
     })
 
+  const flaggedCount = points.filter((r) => r.flagged).length
   const missingByCustomer = ALL_CUSTOMERS.map((c) => [c, missing.filter((m) => m.customer === c).length] as const).filter(
     ([, n]) => n > 0
   )
@@ -85,18 +90,16 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
           ))}
         </div>
         <span className="muted" style={{ fontSize: "0.8rem" }}>
-          {plotted.length} vehicle{plotted.length === 1 ? "" : "s"} · as of the morning ping, {formatIst(data.last_pinged_at)} IST
-          · ● bus ◆ truck
+          {points.length} vehicle{points.length === 1 ? "" : "s"} · as of the morning ping, {formatIst(data.last_pinged_at)} IST
+          · ● bus ◆ truck · hollow = flagged, hover for why{flaggedCount ? ` (${flaggedCount})` : ""}
         </span>
       </div>
 
-      {plotted.length === 0 ? (
+      {points.length === 0 ? (
         <div className="muted" style={{ padding: "2rem 0", textAlign: "center" }}>
           {data.rows.length === 0
             ? "No SoH data yet — it fills in after the first morning ping."
-            : points.length > 0
-              ? "Every matching vehicle's reading is flagged, see below."
-              : "No vehicles with a reported SoH match these filters."}
+            : "No vehicles with a reported SoH match these filters."}
         </div>
       ) : (
         <Plot
@@ -119,10 +122,9 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
         />
       )}
 
-      {flagged.length > 0 && (
+      {hidden.length > 0 && (
         <div className="muted" style={{ fontSize: "0.8rem", marginTop: "0.5rem" }}>
-          Not plotted, flagged reading ({flagged.length}):{" "}
-          {flagged.map((r) => `${r.plate} (${r.notes[0] ?? "flagged"})`).join("; ")}. Details in the table.
+          Not plotted, faulty device reading: {hidden.map((r) => `${r.plate} (SoH ${r.soh_pct.toFixed(1)}%, ${Math.round(r.odometer_km).toLocaleString("en-IN")} km)`).join(", ")}.
         </div>
       )}
 

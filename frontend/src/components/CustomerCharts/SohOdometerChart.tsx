@@ -22,7 +22,8 @@ function formatIst(iso: string | null): string {
  * the page's customer filter and this chart's own Bus/Truck pills; within
  * that, clicking a legend entry hides/shows a customer (double-click
  * isolates it). Shape carries vehicle type (circle = bus, diamond = truck);
- * a hollow marker is a flagged reading -- hover says why. */
+ * flagged readings (implausible SoH/odometer, flat 100% default, device
+ * reset) are left off the plot and listed under it; the table keeps them. */
 export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse; customer: CrosstabCustomer }) {
   const [vehicleType, setVehicleType] = useState<VehicleTypeFilter>("All")
   const [showTable, setShowTable] = useState(false)
@@ -31,10 +32,12 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
     (customer === "All" || r.customer === customer) && (vehicleType === "All" || r.vehicle_type === vehicleType)
 
   const points = useMemo(() => data.rows.filter(matches), [data, customer, vehicleType])
+  const plotted = useMemo(() => points.filter((r) => !r.flagged), [points])
+  const flagged = useMemo(() => points.filter((r) => r.flagged), [points])
   const missing = useMemo(() => data.missing_soh.filter(matches), [data, customer, vehicleType])
 
   // Fixed roster order, so a customer keeps its color and legend slot however the filters change.
-  const traces = ALL_CUSTOMERS.map((c) => ({ c, rows: points.filter((r) => r.customer === c) }))
+  const traces = ALL_CUSTOMERS.map((c) => ({ c, rows: plotted.filter((r) => r.customer === c) }))
     .filter((t) => t.rows.length > 0)
     .map(({ c, rows }) => {
       const color = CUSTOMER_COLORS[c]
@@ -47,8 +50,8 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
         marker: {
           size: 11,
           color,
-          symbol: rows.map((r) => (r.vehicle_type === "Truck" ? "diamond" : "circle") + (r.flagged ? "-open" : "")),
-          line: { width: rows.map((r) => (r.flagged ? 2 : 1.5)), color: rows.map((r) => (r.flagged ? color : "#ffffff")) },
+          symbol: rows.map((r) => (r.vehicle_type === "Truck" ? "diamond" : "circle")),
+          line: { width: 1.5, color: "#ffffff" },
         },
         customdata: rows.map((r) => [
           r.plate,
@@ -63,7 +66,6 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
       }
     })
 
-  const flaggedCount = points.filter((r) => r.flagged).length
   const missingByCustomer = ALL_CUSTOMERS.map((c) => [c, missing.filter((m) => m.customer === c).length] as const).filter(
     ([, n]) => n > 0
   )
@@ -83,16 +85,18 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
           ))}
         </div>
         <span className="muted" style={{ fontSize: "0.8rem" }}>
-          {points.length} vehicle{points.length === 1 ? "" : "s"} · as of the morning ping, {formatIst(data.last_pinged_at)} IST
-          · ● bus ◆ truck · hollow = flagged, hover for why{flaggedCount ? ` (${flaggedCount})` : ""}
+          {plotted.length} vehicle{plotted.length === 1 ? "" : "s"} · as of the morning ping, {formatIst(data.last_pinged_at)} IST
+          · ● bus ◆ truck
         </span>
       </div>
 
-      {points.length === 0 ? (
+      {plotted.length === 0 ? (
         <div className="muted" style={{ padding: "2rem 0", textAlign: "center" }}>
           {data.rows.length === 0
             ? "No SoH data yet — it fills in after the first morning ping."
-            : "No vehicles with a reported SoH match these filters."}
+            : points.length > 0
+              ? "Every matching vehicle's reading is flagged, see below."
+              : "No vehicles with a reported SoH match these filters."}
         </div>
       ) : (
         <Plot
@@ -113,6 +117,13 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
           style={{ width: "100%" }}
           useResizeHandler
         />
+      )}
+
+      {flagged.length > 0 && (
+        <div className="muted" style={{ fontSize: "0.8rem", marginTop: "0.5rem" }}>
+          Not plotted, flagged reading ({flagged.length}):{" "}
+          {flagged.map((r) => `${r.plate} (${r.notes[0] ?? "flagged"})`).join("; ")}. Details in the table.
+        </div>
       )}
 
       {missingByCustomer.length > 0 && (

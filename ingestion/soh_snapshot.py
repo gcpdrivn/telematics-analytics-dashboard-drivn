@@ -40,11 +40,12 @@ CAMERA_DEVICE_TYPES = {"LCD603-2CH-CAT1", "FX20-L-2CH"}
 # CH3105063 (formerly listed as TN14AW4855; renamed on 1 Dec 2026) has a
 # DashCam as its only device -- no SoH, silent since 13 Oct 2026.
 #
-# 20KOBD: Fleetx renamed its OBD device (3064403, dim_vehicle's fleetx_id) to
+# TN14AW4806 (was 20KOBD; renamed on our side 8 Dec 2026): Fleetx renamed its
+# OBD device (3064403, dim_vehicle's fleetx_id) to
 # TN14AW4806_OBD on 3 Dec 2026, so the plate no longer matches by name.
 DEVICE_PLATE_ALIASES: dict[int, str] = {
     3044779: "CH3105063",
-    3064403: "20KOBD",
+    3064403: "TN14AW4806",
 }
 
 # In order of preference. evSOH is what the bus CAN devices report;

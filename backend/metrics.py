@@ -1129,10 +1129,16 @@ def _num(value) -> float | None:
     return None if value is None or pd.isna(value) else float(value)
 
 
-def build_soh_odometer(df: pd.DataFrame) -> dict:
+def build_soh_odometer(df: pd.DataFrame, checked_odometer: dict | None = None) -> dict:
     """Latest SoH vs latest live odometer per vehicle, for the Customers
     page's scatter. `rows` has every in-scope vehicle with both values;
-    `missing_soh` the ones whose devices haven't reported a SoH yet."""
+    `missing_soh` the ones whose devices haven't reported a SoH yet.
+
+    checked_odometer (plate -> km): the same odometer the Buses/Trucks table
+    and the header total use (data_loader._with_morning_odometer -- the
+    morning reading unless it is missing, 0 or >= 10 lakh km, then the
+    vehicle's odometer history). When given, it is what gets plotted, so the
+    chart never shows a reading those reject."""
     if df.empty:
         return {"rows": [], "missing_soh": [], "last_pinged_at": None}
     df = df[df["customer_name"].isin(CUSTOMERS)].copy()
@@ -1143,8 +1149,12 @@ def build_soh_odometer(df: pd.DataFrame) -> dict:
     ]
 
     rows, missing = [], []
+    checked_odometer = checked_odometer or {}
     for r in df.sort_values("base_license_plate").itertuples():
-        if pd.isna(r.soh_pct) or pd.isna(r.odometer_km):
+        checked = _num(checked_odometer.get(r.base_license_plate))
+        raw_odometer = _num(r.odometer_km)
+        odometer = checked if checked is not None else raw_odometer
+        if pd.isna(r.soh_pct) or odometer is None:
             missing.append({"plate": r.base_license_plate, "customer": r.customer_name, "vehicle_type": r.vehicle_type})
             continue
         history = _num(r.history_odometer_km)
@@ -1159,15 +1169,20 @@ def build_soh_odometer(df: pd.DataFrame) -> dict:
         soh_invalid = float(r.soh_pct) < SOH_MIN_PLAUSIBLE_PCT
         if soh_invalid:
             notes.append(f"SoH {float(r.soh_pct):.1f}% is not a plausible reading (Fleetx data fault)")
-        odometer_disagrees = history is not None and float(r.odometer_km) < history * SOH_ODOMETER_DISAGREE_RATIO
+        odometer_disagrees = history is not None and odometer < history * SOH_ODOMETER_DISAGREE_RATIO
         if odometer_disagrees:
             notes.append(
                 f"Live odometer is far below the {history:,.0f} km in this vehicle's odometer "
                 f"history ({pd.Timestamp(r.history_odometer_date):%d %b}), likely a device reset"
             )
-        odometer_too_high = float(r.odometer_km) >= SOH_ODOMETER_MAX_PLAUSIBLE_KM
+        odometer_too_high = odometer >= SOH_ODOMETER_MAX_PLAUSIBLE_KM
         if odometer_too_high:
-            notes.append(f"Live odometer {float(r.odometer_km):,.0f} km is not plausible (device fault)")
+            notes.append(f"Live odometer {odometer:,.0f} km is not plausible (device fault)")
+        elif raw_odometer is not None and abs(odometer - raw_odometer) > 0.5:
+            notes.append(
+                f"Morning odometer {raw_odometer:,.0f} km rejected (device fault); "
+                f"showing the last good reading, {odometer:,.0f} km"
+            )
         if isinstance(r.odometer_flag, str) and r.odometer_flag:
             notes.append(f"Latest live reading rejected ({r.odometer_flag}); showing the last good one")
         rows.append(
@@ -1178,7 +1193,7 @@ def build_soh_odometer(df: pd.DataFrame) -> dict:
                 "oem": None if pd.isna(r.oem) else r.oem,
                 "vehicle_model": None if pd.isna(r.vehicle_model) else r.vehicle_model,
                 "soh_pct": float(r.soh_pct),
-                "odometer_km": float(r.odometer_km),
+                "odometer_km": odometer,
                 "soh_reported_at": _iso(r.soh_reported_at),
                 "odometer_reported_at": _iso(r.odometer_reported_at),
                 "device": r.fleetx_device,

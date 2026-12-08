@@ -30,4 +30,6 @@ def customers_soh_odometer():
     Takes no date range: both values are "as of the last morning ping", not
     aggregates over a window. Customer/vehicle-type filtering happens in
     the browser -- the whole fleet is under a hundred rows."""
-    return metrics.build_soh_odometer(data_loader.get_soh_odometer())
+    stats = data_loader.get_clean_context()["active_stats"]
+    checked = stats.set_index("Base License Plate")["final_odometer"].to_dict()
+    return metrics.build_soh_odometer(data_loader.get_soh_odometer(), checked)

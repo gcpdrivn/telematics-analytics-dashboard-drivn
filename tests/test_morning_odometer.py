@@ -44,3 +44,17 @@ def test_soh_chart_flags_impossible_soh_and_odometer():
     assert any("SoH 10.0%" in n for n in rows["AP39WN7302"]["notes"])
     assert any("not plausible" in n and "odometer" in n.lower() for n in rows["AP39WN7302"]["notes"])
     assert not rows["AP39WN7273"]["flagged"]
+
+
+def test_soh_chart_plots_the_checked_odometer():
+    soh = _soh_frame([
+        {"base_license_plate": "AP39WN7302", "odometer_km": 1_399_468.0, "soh_pct": 10.0},
+        {"base_license_plate": "AP39WN7273", "odometer_km": 175_595.0, "soh_pct": 94.8},
+    ])
+    checked = {"AP39WN7302": 152_717.0, "AP39WN7273": 175_595.0}
+    rows = {r["plate"]: r for r in metrics.build_soh_odometer(soh, checked)["rows"]}
+    assert rows["AP39WN7302"]["odometer_km"] == 152_717.0
+    assert any("1,399,468 km rejected" in n for n in rows["AP39WN7302"]["notes"])
+    assert rows["AP39WN7302"]["flagged"]  # SoH 10% is still a fault
+    assert rows["AP39WN7273"]["odometer_km"] == 175_595.0
+    assert not rows["AP39WN7273"]["notes"]

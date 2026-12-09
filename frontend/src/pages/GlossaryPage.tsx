@@ -134,7 +134,7 @@ export function GlossaryPage() {
             ["SoH (State of Health)", "How much charge the battery can still hold compared with when new, in %."],
             [
               "σ (sigma, standard deviation)",
-              "How far a vehicle's daily km usually strays from its Avg km/day, in km, over active days. Most days fall within Avg ± σ: an average of 400 km with σ = 80 km means most days run 320–480 km. Shown on hover in the vehicle table, and as the error bars in the Day-of-Week chart.",
+              "How far a vehicle's daily km usually strays from its Avg km/day, in km, over active days. Most days fall within Avg ± σ: an average of 400 km with σ = 80 km means most days run 320–480 km. Shown as the error bars in the Day-of-Week chart.",
             ],
             [
               "Daily KM Volatility (CV)",
@@ -250,9 +250,6 @@ export function GlossaryPage() {
         <ul>
           <li>
             <b>Odometer</b> is the raw latest reading, so a device fault can show here.
-          </li>
-          <li>
-            <b>Daily KM Volatility</b>: hover for the tier and σ in km.
           </li>
           <li>
             <b>30-Day Trend</b> covers the selected dates, latest on the left; days with no report are drawn as 0.

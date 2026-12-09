@@ -141,7 +141,6 @@ export function VehicleTable({
             <th onClick={() => headerClick("km_per_kwh")} title="Last 7 complete days">
               Mileage (km/kWh)
             </th>
-            <th onClick={() => headerClick("active_cv_pct")}>Daily KM Volatility</th>
             <th>30-Day Trend</th>
           </tr>
         </thead>
@@ -175,20 +174,6 @@ export function VehicleTable({
               </td>
               <td className="mileage-center">
                 {kmPerKwh(v) !== null ? `${kmPerKwh(v)!.toFixed(2)} km/kWh` : "—"}
-              </td>
-              <td className="volatility-center">
-                {v.active_days_count > 1 ? (
-                  <span
-                    className={`volatility-tag ${v.volatility_class}`}
-                    title={`${v.volatility_tier} • σ = ±${v.active_std_dist.toFixed(0)} km`}
-                  >
-                    {v.active_cv_pct.toFixed(0)}%
-                  </span>
-                ) : (
-                  <span className="muted" style={{ fontSize: "0.75rem" }}>
-                    —
-                  </span>
-                )}
               </td>
               <td style={{ textAlign: "center", padding: "4px 6px" }}>
                 <Sparkline
@@ -225,7 +210,6 @@ export function VehicleTable({
                 <td className="no-km-cell" style={{ textAlign: "right" }}>{NO_KM}</td>
               )}
               <td className="no-km-cell mileage-center">{NO_KM}</td>
-              <td className="no-km-cell volatility-center">{NO_KM}</td>
               <td className="no-km-cell" style={{ textAlign: "center" }}>{NO_KM}</td>
             </tr>
           ))}

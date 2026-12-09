@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import Plot from "../../plotly-shim"
 import type { CrosstabCustomer, SohOdometerPoint, SohOdometerResponse } from "../../api/types"
 import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "./colors"
+import { TableSearch, matchesSearch } from "./TableSearch"
 
 type VehicleTypeFilter = "All" | "Bus" | "Truck"
 
@@ -70,6 +71,8 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
       }
     })
 
+  const [search, setSearch] = useState("")
+  const tableRows = points.filter((r) => matchesSearch(search, r))
   const flaggedCount = points.filter((r) => r.flagged).length
   const missingByCustomer = ALL_CUSTOMERS.map((c) => [c, missing.filter((m) => m.customer === c).length] as const).filter(
     ([, n]) => n > 0
@@ -137,10 +140,15 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
 
       {points.length > 0 && (
         <div style={{ marginTop: "0.75rem" }}>
-          <button className="seg-pill" onClick={() => setShowTable((v) => !v)}>
-            {showTable ? "Hide data table" : "View as table"}
-          </button>
-          {showTable && <SohTable rows={points} />}
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+            <button className="seg-pill" onClick={() => setShowTable((v) => !v)}>
+              {showTable ? "Hide data table" : "View as table"}
+            </button>
+            {showTable && (
+              <TableSearch value={search} onChange={setSearch} shown={tableRows.length} total={points.length} />
+            )}
+          </div>
+          {showTable && <SohTable rows={tableRows} />}
         </div>
       )}
     </>
@@ -164,6 +172,13 @@ function SohTable({ rows }: { rows: SohOdometerPoint[] }) {
           </tr>
         </thead>
         <tbody>
+          {sorted.length === 0 && (
+            <tr>
+              <td colSpan={7} className="muted" style={{ textAlign: "center" }}>
+                No vehicles match the search.
+              </td>
+            </tr>
+          )}
           {sorted.map((r) => (
             <tr key={r.plate}>
               <td>{r.plate}</td>

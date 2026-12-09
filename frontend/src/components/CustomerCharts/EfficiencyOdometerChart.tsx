@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 import Plot from "../../plotly-shim"
 import type { CrosstabCustomer, CustomerName, EnergyWindow, VehicleRecord } from "../../api/types"
 import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "./colors"
+import { TableSearch, matchesSearch } from "./TableSearch"
 
 type VehicleType = "Bus" | "Truck"
 type Period = Extract<EnergyWindow, "7" | "3">
@@ -87,6 +88,8 @@ export function EfficiencyOdometerChart({
   }, [busPoints, truckPoints])
 
   const allPoints = [...busPoints, ...truckPoints]
+  const [search, setSearch] = useState("")
+  const tablePoints = allPoints.filter((p) => matchesSearch(search, p.v))
 
   return (
     <>
@@ -136,9 +139,14 @@ export function EfficiencyOdometerChart({
 
       <div className="eff-bottom">
         {allPoints.length > 0 ? (
-          <button className="btn-action" onClick={() => setShowTable((v) => !v)}>
-            {showTable ? "Hide table" : "View as table"}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flex: 1, flexWrap: "wrap" }}>
+            <button className="btn-action" onClick={() => setShowTable((v) => !v)}>
+              {showTable ? "Hide table" : "View as table"}
+            </button>
+            {showTable && (
+              <TableSearch value={search} onChange={setSearch} shown={tablePoints.length} total={allPoints.length} />
+            )}
+          </div>
         ) : (
           <span />
         )}
@@ -146,7 +154,7 @@ export function EfficiencyOdometerChart({
           Both charts share one y-axis range · click a customer to hide it, double-click to isolate
         </span>
       </div>
-      {showTable && allPoints.length > 0 && <EfficiencyTable points={allPoints} period={period} />}
+      {showTable && allPoints.length > 0 && <EfficiencyTable points={tablePoints} period={period} />}
     </>
   )
 }
@@ -313,6 +321,13 @@ function EfficiencyTable({ points, period }: { points: EffPoint[]; period: Perio
           </tr>
         </thead>
         <tbody>
+          {sorted.length === 0 && (
+            <tr>
+              <td colSpan={6} className="muted" style={{ textAlign: "center" }}>
+                No vehicles match the search.
+              </td>
+            </tr>
+          )}
           {sorted.map((p) => (
             <tr key={p.v.plate}>
               <td>{p.v.plate}</td>

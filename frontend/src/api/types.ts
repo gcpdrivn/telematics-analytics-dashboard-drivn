@@ -180,6 +180,9 @@ export interface VehicleRecord {
   energy_km_per_kwh?: number | null
   /** Live odometer as of the last morning ping (same reading as the SoH chart). */
   live_odometer_km?: number | null
+  /** Set (YYYY-MM-DD) when final_odometer is the last good reading because
+   * Fleetx's current odometer is a device fault. */
+  odometer_last_good_date?: string | null
   /** km/kWh over the last 3 / 7 / 15 complete days (keys "3", "7", "15"); absent = no energy trips then. */
   energy_windows?: Partial<Record<EnergyWindow, EnergyWindowStats>> | null
   /** Last day those windows end on (YYYY-MM-DD). */
@@ -298,6 +301,8 @@ export interface SohOdometerPoint {
   device: string
   /** SoH is a device default, or the live odometer disagrees with history -- drawn hollow. */
   flagged: boolean
+  /** The morning odometer was a device fault; odometer_km is the last good reading. */
+  odometer_last_good?: boolean
   notes: string[]
 }
 

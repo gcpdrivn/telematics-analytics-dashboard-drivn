@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import type { NoKmVehicle, VehicleRecord } from "../api/types"
+import { LastGoodOdometerTag } from "./LastGoodOdometerTag"
 import { Sparkline } from "./Sparkline"
 
 type SortKey = keyof Pick<
@@ -171,6 +172,9 @@ export function VehicleTable({
               <td style={{ textAlign: "right" }}>{v.total_hours.toFixed(1)} h</td>
               <td style={{ textAlign: "right", fontWeight: 600 }}>
                 {v.final_odometer !== null ? `${v.final_odometer.toLocaleString()} km` : "—"}
+                {v.final_odometer !== null && v.odometer_last_good_date && (
+                  <LastGoodOdometerTag date={v.odometer_last_good_date} />
+                )}
               </td>
               <td className="mileage-center">
                 {kmPerKwh(v) !== null ? `${kmPerKwh(v)!.toFixed(2)} km/kWh` : "—"}

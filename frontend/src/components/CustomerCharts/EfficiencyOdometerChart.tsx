@@ -4,6 +4,7 @@ import Plot from "../../plotly-shim"
 import type { CrosstabCustomer, CustomerName, EnergyWindow, VehicleRecord } from "../../api/types"
 import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "./colors"
 import { TableSearch, matchesSearch } from "./TableSearch"
+import { LastGoodOdometerTag } from "../LastGoodOdometerTag"
 
 type VehicleType = "Bus" | "Truck"
 type Period = Extract<EnergyWindow, "7" | "3">
@@ -333,7 +334,10 @@ function EfficiencyTable({ points, period }: { points: EffPoint[]; period: Perio
               <td>{p.v.plate}</td>
               <td>{p.v.customer}</td>
               <td>{p.v.vehicle_type}</td>
-              <td style={{ textAlign: "right" }}>{fmtKm(p.odometer)}</td>
+              <td style={{ textAlign: "right" }}>
+                {fmtKm(p.odometer)}
+                {p.v.odometer_last_good_date && <LastGoodOdometerTag date={p.v.odometer_last_good_date} />}
+              </td>
               <td style={{ textAlign: "right" }}>
                 {p.kwh != null ? `${Math.round(p.kwh).toLocaleString("en-IN")} kWh` : "—"}
               </td>

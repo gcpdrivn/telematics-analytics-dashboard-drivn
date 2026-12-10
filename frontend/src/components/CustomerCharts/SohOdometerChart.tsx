@@ -3,6 +3,7 @@ import Plot from "../../plotly-shim"
 import type { CrosstabCustomer, SohOdometerPoint, SohOdometerResponse } from "../../api/types"
 import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "./colors"
 import { TableSearch, matchesSearch } from "./TableSearch"
+import { LastGoodOdometerTag } from "../LastGoodOdometerTag"
 
 type VehicleTypeFilter = "All" | "Bus" | "Truck"
 
@@ -185,7 +186,10 @@ function SohTable({ rows }: { rows: SohOdometerPoint[] }) {
               <td>{r.customer}</td>
               <td>{r.vehicle_type}</td>
               <td style={{ textAlign: "right" }}>{r.soh_pct.toFixed(1)}%</td>
-              <td style={{ textAlign: "right" }}>{Math.round(r.odometer_km).toLocaleString("en-IN")} km</td>
+              <td style={{ textAlign: "right" }}>
+                {Math.round(r.odometer_km).toLocaleString("en-IN")} km
+                {r.odometer_last_good && <LastGoodOdometerTag />}
+              </td>
               <td>{formatIst(r.soh_reported_at)}</td>
               <td style={{ whiteSpace: "normal", color: "var(--text-secondary)" }}>{r.notes.join("; ") || "—"}</td>
             </tr>

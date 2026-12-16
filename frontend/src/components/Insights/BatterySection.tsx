@@ -1,0 +1,362 @@
+import { useState } from "react"
+import type { DegradationBaseline, InsightsThresholds, InsightsVehicle } from "../../api/insights"
+import type { CustomerName } from "../../api/types"
+import Plot from "../../plotly-shim"
+import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "../CustomerCharts/colors"
+import { formatIndian } from "../KpiCards"
+import { mean } from "./calc"
+import { Empty, Kpi, PanelHead, Tag } from "./ui"
+
+const GRID = "rgba(148,163,184,0.18)"
+
+function colorOf(c: string | null): string {
+  return CUSTOMER_COLORS[(c ?? "") as CustomerName] ?? "#64748b"
+}
+
+/** Vehicles without a credible SoH, grouped by customer and reason. Shown at
+ * the very bottom of the Insights page, collapsed until clicked. */
+export function NotRatedPanel({ vehicles }: { vehicles: InsightsVehicle[] }) {
+  const unrated = vehicles.filter((v) => !v.battery.soh_credible)
+  const groups = new Map<string, { customer: string; n: number; reason: string }>()
+  for (const v of unrated) {
+    const key = `${v.customer}|${v.battery.unrated_reason}`
+    const g = groups.get(key) ?? { customer: v.customer ?? "—", n: 0, reason: v.battery.unrated_reason ?? "" }
+    g.n += 1
+    groups.set(key, g)
+  }
+  return (
+    <details className="panel ins-collapse">
+      <summary className="ins-collapse-summary">
+        <span className="ins-collapse-arrow" aria-hidden="true">▸</span>
+        <span className="ins-collapse-text">
+          <span className="ins-panel-title">Not rated · {unrated.length} vehicles</span>
+          <span className="ins-panel-note">No credible battery SoH. Shown separately, never counted as healthy. Click to expand.</span>
+        </span>
+        <Tag kind="measured" />
+      </summary>
+      {unrated.length === 0 ? (
+        <Empty title="Every vehicle in this filter reports a credible SoH" />
+      ) : (
+        <div className="table-container" style={{ maxHeight: 360 }}>
+          <table className="ins-table">
+            <thead>
+              <tr>
+                <th>Customer</th>
+                <th style={{ textAlign: "right" }}>Vehicles</th>
+                <th>Why not rated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...groups.values()]
+                .sort((a, b) => b.n - a.n)
+                .map((g) => (
+                  <tr key={`${g.customer}|${g.reason}`}>
+                    <td style={{ fontWeight: 600 }}>{g.customer}</td>
+                    <td style={{ textAlign: "right" }}>{g.n}</td>
+                    <td className="ins-wrap">{g.reason}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </details>
+  )
+}
+
+/** Battery inspection card: the count, plus a ▾ button that opens the list of
+ * those vehicles (worst first) with their actual vs expected SoH drop. */
+function InspectionKpi({ label, vehicles, sub }: { label: string; vehicles: InsightsVehicle[]; sub: string }) {
+  const [open, setOpen] = useState(false)
+  const list = [...vehicles].sort((a, b) => (b.battery.excess_over_expected_pct ?? 0) - (a.battery.excess_over_expected_pct ?? 0))
+  return (
+    <Kpi
+      label={`Battery inspection · ${label}`}
+      value={String(vehicles.length)}
+      sub={sub}
+      tag="pending"
+      valueExtra={
+        list.length > 0 ? (
+          <button
+            type="button"
+            className="ins-kpi-drop-btn"
+            aria-expanded={open}
+            title={open ? "Hide vehicles" : "Show vehicles"}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? "▴" : "▾"}
+          </button>
+        ) : null
+      }
+    >
+      {open && list.length > 0 && (
+        <div className="ins-kpi-drop-list">
+          <table>
+            <thead>
+              <tr>
+                <th>Vehicle</th>
+                <th>Odometer</th>
+                <th>Drop</th>
+                <th>Expected</th>
+                <th>Above</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((v) => (
+                <tr key={v.plate} title={`${v.plate} · ${v.customer} · SoH ${v.battery.soh_pct}%`}>
+                  <td style={{ fontWeight: 600 }}>
+                    {v.plate} <span className="muted">· {v.customer}</span>
+                  </td>
+                  <td>{v.odometer.current_km === null ? "—" : `${formatIndian(Math.round(v.odometer.current_km))} km`}</td>
+                  <td>{v.battery.degradation_pts?.toFixed(1)}%</td>
+                  <td>{v.battery.expected_degradation_pts?.toFixed(1)}%</td>
+                  <td style={{ color: "var(--color-bottom)", fontWeight: 700 }}>+{Math.round(v.battery.excess_over_expected_pct ?? 0)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Kpi>
+  )
+}
+
+export function BatterySection({
+  vehicles,
+  baselines,
+  th,
+}: {
+  vehicles: InsightsVehicle[]
+  baselines: DegradationBaseline[]
+  th: InsightsThresholds & { critical_soh_below_pct?: number }
+}) {
+  const rated = vehicles.filter((v) => v.battery.soh_credible)
+  const anyInitial = rated.some((v) => !v.battery.initial_soh_assumed)
+  // Km per 1% battery degradation, per vehicle type, over the vehicles in this
+  // tab/filter: the simple average of each vehicle's own odometer km ÷ SoH
+  // points lost (BMS SoH, trusted odometer, drop above 0).
+  const kmPerPt = (type: "Bus" | "Truck") => {
+    const ks = rated.filter((v) => v.vehicle_type === type && v.battery.km_per_pt !== null).map((v) => v.battery.km_per_pt as number)
+    return { n: ks.length, value: mean(ks) }
+  }
+  const baseOf = (type: string) => baselines.find((b) => b.vehicle_type === type)
+  const busKm = kmPerPt("Bus")
+  const truckKm = kmPerPt("Truck")
+  const inspectOf = (type: "Bus" | "Truck") => rated.filter((v) => v.vehicle_type === type && v.battery.inspection_advised)
+  const inspectBus = inspectOf("Bus")
+  const inspectTruck = inspectOf("Truck")
+  const degBasis = anyInitial ? "initial SoH where on file, else 100%" : "an assumed 100% initial SoH"
+  const bars = [...rated].sort((a, b) => (a.battery.soh_pct ?? 0) - (b.battery.soh_pct ?? 0))
+
+  // Chart: current SoH (100% at the top) against odometer, for every rated
+  // vehicle with an odometer -- including generic-SoH ones (e.g. Juleh),
+  // which are shown but give no degradation, km per 1% or inspection.
+  const onChart = (v: (typeof rated)[number]) => v.odometer.current_km !== null && v.battery.soh_pct !== null
+  const scatterCustomers = ALL_CUSTOMERS.filter((c) => rated.some((v) => v.customer === c && onChart(v)))
+  const xMax = Math.max(1, ...rated.map((v) => v.odometer.current_km ?? 0)) * 1.05
+  const basesInScope = baselines.filter((b) => rated.some((v) => v.vehicle_type === b.vehicle_type && v.battery.degradation_pts !== null))
+  const over = 1 + th.inspection_excess_pct / 100
+  // SoH axis: 100% at the top, down to just below the lowest point or line end.
+  const yMin = Math.floor(
+    Math.min(
+      ...rated.filter(onChart).map((v) => v.battery.soh_pct as number),
+      ...basesInScope.map((b) => 100 - (xMax / b.km_per_pt) * over)
+    ) - 1
+  )
+
+  return (
+    <>
+      <section className="ins-section" id="ins-battery">
+        <h2 className="ins-section-title">2 · Battery health &amp; degradation</h2>
+        <p className="ins-section-sub">
+          Degradation = initial SoH − current SoH.{" "}
+          {anyInitial ? "Initial SoH is used where it is on file; " : "Initial SoH is not on file, so "}
+          100% is assumed otherwise and the result is labelled an estimate.
+        </p>
+
+        {/* Three cards per vehicle type: buses on the first row, trucks on the second. */}
+        {(
+          [
+            ["Bus", "Buses", busKm, inspectBus],
+            ["Truck", "Trucks", truckKm, inspectTruck],
+          ] as const
+        ).map(([type, label, k, inspect]) => {
+          const ofType = vehicles.filter((v) => v.vehicle_type === type)
+          const ratedOfType = rated.filter((v) => v.vehicle_type === type)
+          const avg = mean(ratedOfType.map((v) => v.battery.soh_pct ?? 0))
+          const genericOfType = ratedOfType.filter((v) => v.battery.soh_generic).length
+          const lower = label.toLowerCase()
+          return (
+            <div className="ins-kpis" key={type}>
+              <Kpi
+                label={`Average battery SoH · ${label}`}
+                value={avg === null ? "—" : avg.toFixed(1)}
+                unit={avg === null ? undefined : "%"}
+                sub={`${ratedOfType.length} of ${ofType.length} ${lower} rated${genericOfType ? ` · ${genericOfType} from the generic SoH field` : ""}`}
+                tag="measured"
+              />
+              <Kpi
+                label={`Km per 1% Battery Degradation · ${label}`}
+                value={k.value === null ? "—" : formatIndian(Math.round(k.value))}
+                unit={k.value === null ? undefined : "km"}
+                sub={
+                  k.value === null
+                    ? genericOfType === ratedOfType.length && genericOfType > 0
+                      ? `Needs a BMS SoH reading; the generic SoH field gives no degradation`
+                      : `No rated ${lower} with a trusted odometer and degradation`
+                    : `Average of ${k.n} ${lower}: each vehicle's odometer km ÷ SoH % lost, against ${degBasis}`
+                }
+                tag="estimate"
+              />
+              <InspectionKpi
+                label={label}
+                vehicles={inspect}
+                sub={(() => {
+                  const b = baseOf(type)
+                  return b
+                    ? `SoH drop ${th.inspection_excess_pct}%+ above expected · expected = odometer ÷ ${formatIndian(Math.round(b.km_per_pt))} km per 1% (all ${lower})`
+                    : `Needs ${lower} with a BMS SoH drop and a trusted odometer`
+                })()}
+              />
+            </div>
+          )
+        })}
+
+        {rated.length === 0 ? (
+          <div className="panel">
+            <Empty title="No vehicle in this filter reports a credible SoH">See "Not rated" below for the reason per customer.</Empty>
+          </div>
+        ) : (
+          <div className="ins-grid-2">
+            <div className="panel" style={{ flex: "1 1 100%" }}>
+              <PanelHead
+                title="Battery degradation vs distance"
+                note={
+                  basesInScope.length
+                    ? `${basesInScope.map((b) => `${b.vehicle_type}: 1% per ${formatIndian(Math.round(b.km_per_pt))} km (average of ${b.n} ${b.vehicle_type === "Bus" ? "buses" : `${b.vehicle_type.toLowerCase()}s`})`).join(" · ")}. Current SoH against odometer, 100% at the top. Points below the dotted line (${th.inspection_excess_pct}% more than the expected drop) = inspection. ◆ = generic SoH field (e.g. Juleh): shown only.`
+                    : "No vehicle has a BMS SoH drop and a trusted odometer to set the expected drop."
+                }
+                right={<Tag kind="measured" text="SoH measured" />}
+              />
+              <Plot
+                data={[
+                  ...scatterCustomers.map((c) => {
+                    const pts = rated.filter((v) => v.customer === c && onChart(v))
+                    return {
+                      type: "scatter" as const,
+                      mode: "markers" as const,
+                      name: c,
+                      x: pts.map((v) => v.odometer.current_km),
+                      y: pts.map((v) => v.battery.soh_pct),
+                      marker: {
+                        size: 10,
+                        color: colorOf(c),
+                        symbol: pts.map((v) => (v.battery.soh_generic ? "diamond" : v.odometer.trusted ? "circle" : "circle-open")),
+                        line: { width: 1.5, color: pts.map((v) => (v.odometer.trusted ? "#ffffff" : colorOf(c))) },
+                      },
+                      customdata: pts.map((v) => [
+                        v.plate,
+                        v.battery.soh_pct,
+                        v.battery.expected_degradation_pts ?? "—",
+                        v.battery.excess_over_expected_pct === null
+                          ? "—"
+                          : `${v.battery.excess_over_expected_pct >= 0 ? "+" : ""}${v.battery.excess_over_expected_pct}%`,
+                        (v.battery.soh_generic
+                          ? "<br><i>Generic SoH field (not BMS): shown, but no degradation, km per 1% or inspection</i>"
+                          : "") + (v.odometer.trusted ? "" : "<br><i>Odometer not trusted: left out of km per 1% and inspection</i>"),
+                        v.battery.degradation_pts ?? "—",
+                      ]),
+                      hovertemplate: "<b>%{customdata[0]}</b><br>SoH <b>%{y:.1f}%</b> · drop %{customdata[5]}%<br>%{x:,.0f} km · expected drop %{customdata[2]}% · %{customdata[3]} vs expected%{customdata[4]}<extra></extra>",
+                    }
+                  }),
+                  ...basesInScope.flatMap((b) => [
+                    {
+                      type: "scatter" as const,
+                      mode: "lines" as const,
+                      name: `${b.vehicle_type} +${th.inspection_excess_pct}% (inspection)`,
+                      x: [0, xMax],
+                      y: [100, 100 - (xMax / b.km_per_pt) * over],
+                      line: { color: "#dc2626", width: 1.5, dash: "dot" as const },
+                      hoverinfo: "skip" as const,
+                    },
+                  ]),
+                ]}
+                layout={{
+                  ...PLOT_LAYOUT_BASE,
+                  height: 340,
+                  // No drag-to-zoom: a click with a slight mouse movement
+                  // zoomed into a tiny box and the chart looked collapsed.
+                  dragmode: false,
+                  margin: { l: 60, r: 20, t: 10, b: 50 },
+                  legend: { orientation: "h", x: 0, y: 1.04, yanchor: "bottom" },
+                  xaxis: { title: { text: "Current odometer (km)" }, tickformat: ",.0f", rangemode: "tozero", gridcolor: GRID, zeroline: false, fixedrange: true },
+                  yaxis: { title: { text: "Current SoH (%)" }, ticksuffix: "%", range: [yMin, 100.5], gridcolor: GRID, zeroline: false, fixedrange: true },
+                }}
+                config={{ responsive: true, displayModeBar: false }}
+                style={{ width: "100%" }}
+                useResizeHandler
+              />
+            </div>
+          </div>
+        )}
+
+      </section>
+
+      <section className="ins-section" id="ins-life">
+        <h2 className="ins-section-title">3 · Battery life estimation</h2>
+        <p className="ins-section-sub">
+          Remaining useful life, predicted SoH and a replacement timeline are model-based estimates. They are withheld until each
+          battery has enough stored SoH history, so no number here is a guess.
+        </p>
+        <div className="panel">
+          <PanelHead
+            title="Estimates not available yet"
+            note={`${rated.length} vehicles have a credible current SoH; 0 have stored SoH history.`}
+            right={<Tag kind="pending" />}
+          />
+          <ol className="ins-steps">
+            <li>Store every SoH reading (append-only) instead of overwriting the latest value.</li>
+            <li>After 30 days of validated readings per battery: a low-confidence degradation rate per month.</li>
+            <li>After 90 days: predicted SoH at 6 months, remaining life and a replacement window with a confidence grade.</li>
+            <li>12-month predictions after 180 days. An end-of-life SoH threshold per OEM is also needed (not on file).</li>
+          </ol>
+          {rated.length > 0 && (
+            <div className="table-container" style={{ maxHeight: 340 }}>
+              <table className="ins-table">
+                <thead>
+                  <tr>
+                    <th>Vehicle</th>
+                    <th style={{ textAlign: "right" }}>Current SoH</th>
+                    <th style={{ textAlign: "right" }}>Odometer</th>
+                    <th style={{ textAlign: "right" }}>Degradation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bars.map((v) => (
+                    <tr key={v.plate}>
+                      <td className="plate-cell">{v.plate}</td>
+                      <td style={{ textAlign: "right", fontWeight: 700 }}>
+                        {v.battery.soh_pct?.toFixed(1)}%{v.battery.soh_generic ? <span className="muted"> †</span> : null}
+                      </td>
+                      <td style={{ textAlign: "right" }}>{v.odometer.current_km === null ? "—" : `${formatIndian(v.odometer.current_km)} km`}</td>
+                      <td style={{ textAlign: "right" }}>
+                        {v.battery.degradation_pts === null ? (
+                          <span className="muted">— (generic SoH)</span>
+                        ) : (
+                          <>
+                            {v.battery.degradation_pts.toFixed(1)}%{v.battery.initial_soh_assumed ? " *" : ""}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="ins-panel-note" style={{ padding: "0.6rem 1.25rem" }}>* Against an assumed 100% initial SoH. † Generic SoH field, may be a device default.</p>
+        </div>
+      </section>
+    </>
+  )
+}

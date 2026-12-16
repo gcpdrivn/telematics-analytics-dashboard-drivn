@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react"
 import { NavLink, Route, Routes, useLocation } from "react-router-dom"
 import { DateRangePicker } from "./components/DateRangePicker"
 import { FleetOdometerBanner } from "./components/FleetOdometerBanner"
@@ -7,6 +8,13 @@ import { BusesPage } from "./pages/BusesPage"
 import { CustomersPage } from "./pages/CustomersPage"
 import { GlossaryPage } from "./pages/GlossaryPage"
 import { TrucksPage } from "./pages/TrucksPage"
+
+// The Insights tab is live (16 Dec 2026). Set VITE_ENABLE_INSIGHTS=false at
+// build time to hide it again.
+const SHOW_INSIGHTS = import.meta.env.VITE_ENABLE_INSIGHTS !== "false"
+const InsightsPage = SHOW_INSIGHTS
+  ? lazy(() => import("./pages/InsightsPage").then((m) => ({ default: m.InsightsPage })))
+  : null
 
 function navClass({ isActive }: { isActive: boolean }) {
   return `seg-pill${isActive ? " active" : ""}`
@@ -41,6 +49,11 @@ export default function App() {
             <NavLink to={{ pathname: "/trucks", search: location.search }} className={navClass}>
               Trucks
             </NavLink>
+            {SHOW_INSIGHTS && (
+              <NavLink to={{ pathname: "/insights", search: location.search }} className={navClass}>
+                Insights
+              </NavLink>
+            )}
           </nav>
           <DateRangePicker />
           <NavLink
@@ -60,6 +73,16 @@ export default function App() {
         <Route path="/trucks" element={<TrucksPage />} />
         <Route path="/customers" element={<CustomersPage />} />
         <Route path="/glossary" element={<GlossaryPage />} />
+        {InsightsPage && (
+          <Route
+            path="/insights"
+            element={
+              <Suspense fallback={<div className="loading">Loading insights…</div>}>
+                <InsightsPage />
+              </Suspense>
+            }
+          />
+        )}
       </Routes>
     </div>
   )

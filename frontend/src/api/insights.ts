@@ -133,6 +133,14 @@ export interface InsightsThresholds {
 export interface WarrantyPolicy {
   policy_id?: string
   oem?: string
+  /** Name shown in the policies table when it differs from the fleet's OEM spelling (e.g. "Switch Mobility" for "Switch"). */
+  oem_label?: string
+  /** Models text shown in the policies table (display only; matching uses vehicle_type / vehicle_model). */
+  models?: string
+  /** Energy-throughput limit in kWh (e.g. Ashok Leyland "5 years or 5,00,000 kWh"). */
+  max_energy_kwh?: number | null
+  /** Pack size from the OEM sheet, used when no vehicle of this OEM is on the dashboard. */
+  pack_kwh?: number | null
   vehicle_type?: string
   vehicle_model?: string
   component?: string

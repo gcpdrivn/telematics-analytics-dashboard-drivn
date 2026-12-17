@@ -41,6 +41,8 @@ type Inferred = {
   kmPerKwh: number
   kmPerCharge: number
   n: number
+  /** Cycles from an energy-throughput limit (kWh ÷ pack kWh), e.g. Ashok Leyland. */
+  energy?: boolean
 }
 
 function mean(xs: number[]): number | null {
@@ -48,7 +50,8 @@ function mean(xs: number[]): number | null {
 }
 
 function inferLimits(p: WarrantyPolicy, fleet: InsightsVehicle[]): Inferred | null {
-  if (!!p.max_km === !!p.max_cycles) return null
+  const energyOnly = !p.max_km && !p.max_cycles && !!p.max_energy_kwh
+  if (!energyOnly && !!p.max_km === !!p.max_cycles) return null
   const same = (a?: string | null, b?: string | null) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase()
   const vs = fleet.filter(
     (v) =>
@@ -56,9 +59,14 @@ function inferLimits(p: WarrantyPolicy, fleet: InsightsVehicle[]): Inferred | nu
       (!p.vehicle_type || same(v.vehicle_type, p.vehicle_type)) &&
       (!p.vehicle_model || same(v.vehicle_model, p.vehicle_model))
   )
-  const pack = mean(vs.map((v) => v.battery.nominal_pack_kwh).filter((x): x is number => x != null && x > 0))
+  const pack = p.pack_kwh ?? mean(vs.map((v) => v.battery.nominal_pack_kwh).filter((x): x is number => x != null && x > 0))
   const effs = vs.map((v) => v.battery.km_per_kwh).filter((x): x is number => x != null && x > 0)
   const kmPerKwh = mean(effs)
+  if (energyOnly && pack) {
+    // Energy limit: cycles = kWh limit ÷ pack kWh; distance = kWh limit × km/kWh (needs vehicles).
+    const e = p.max_energy_kwh ?? 0
+    return { km: kmPerKwh ? e * kmPerKwh : null, cycles: e / pack, pack, kmPerKwh: kmPerKwh ?? 0, kmPerCharge: kmPerKwh ? pack * kmPerKwh : 0, n: effs.length, energy: true }
+  }
   if (pack == null || kmPerKwh == null) return null
   const kmPerCharge = pack * kmPerKwh
   return {
@@ -95,7 +103,9 @@ function shownLimits(v: InsightsVehicle, w: VehicleWarranty, f: Inferred | null,
     const used = odo / (pack * kpk)
     const perDay = (v.distance.avg_daily_km ?? 0) / (pack * kpk)
     const remaining = Math.max(0, limitValue - used)
-    const end = perDay > 0 ? new Date(today.getTime() + Math.round(remaining / perDay) * 86400000) : null
+    // No date when there is no rate or it is over 100 years away (barely-moved vehicles).
+    const days = perDay > 0 ? remaining / perDay : Infinity
+    const end = days <= 36525 ? new Date(today.getTime() + Math.round(days) * 86400000) : null
     row = { limit: "cycles", available: true, estimated: true, inferred: true,
       used: Math.round(used), limit_value: limitValue, unit: "cycles",
       used_pct: Math.round((used / limitValue) * 1000) / 10, remaining: Math.round(remaining),
@@ -148,10 +158,13 @@ export function WarrantySection({
     .map((p, i) => ({ p, f: inferred[i] }))
     .filter((x): x is { p: WarrantyPolicy; f: Inferred } => x.f !== null)
     .map(({ p, f }) => {
+      const name = p.oem_label ?? p.oem
+      if (f.energy)
+        return `${name} ${p.models ?? ""}: ${formatIndian(p.max_energy_kwh ?? 0)} kWh ÷ ${f.pack} kWh pack ≈ ${formatIndian(roundTo(f.cycles ?? 0, 10))} cycles${f.km != null ? ` · ≈ ${formatIndian(roundTo(f.km, 1000))} km` : " · distance needs km/kWh (no vehicles yet)"}`
       const base = `${f.pack.toFixed(0)} kWh × ${f.kmPerKwh.toFixed(2)} km/kWh = ${f.kmPerCharge.toFixed(0)} km per charge`
       return f.cycles !== null
-        ? `${p.oem}: ${formatIndian(p.max_km ?? 0)} ÷ (${base}) ≈ ${formatIndian(roundTo(f.cycles, 10))} cycles · ${f.n} vehicle${f.n === 1 ? "" : "s"}`
-        : `${p.oem}: ${formatIndian(p.max_cycles ?? 0)} × (${base}) ≈ ${formatIndian(roundTo(f.km ?? 0, 1000))} km · ${f.n} vehicle${f.n === 1 ? "" : "s"}`
+        ? `${name}: ${formatIndian(p.max_km ?? 0)} ÷ (${base}) ≈ ${formatIndian(roundTo(f.cycles, 10))} cycles · ${f.n} vehicle${f.n === 1 ? "" : "s"}`
+        : `${name}: ${formatIndian(p.max_cycles ?? 0)} × (${base}) ≈ ${formatIndian(roundTo(f.km ?? 0, 1000))} km · ${f.n} vehicle${f.n === 1 ? "" : "s"}`
     })
   const sorted = [...entries].sort((a, b) => (a.first?.projected_end ?? "9999").localeCompare(b.first?.projected_end ?? "9999"))
   // Search: plate, customer, OEM, model, component or status contains the text.
@@ -298,6 +311,7 @@ export function WarrantySection({
                 <span>km per full charge = Battery pack (kWh) × Mileage (km/kWh)</span>
                 <span>Cycles = Total km ÷ km per full charge</span>
                 <span>Distance = Cycles × km per full charge</span>
+                {inferred.some((f) => f?.energy) && <span>Energy limit (Ashok Leyland): Cycles = kWh limit ÷ Battery pack (kWh)</span>}
                 <span className="ins-help-sub">Pack and mileage are averages over that OEM's vehicles:</span>
                 {helpLines.map((l) => (
                   <span key={l}>{l}</span>
@@ -318,12 +332,11 @@ export function WarrantySection({
               <thead>
                 <tr>
                   <th>OEM</th>
-                  <th>Applies to</th>
+                  <th>Models</th>
                   <th>Component</th>
                   <th style={{ textAlign: "right" }}>Duration</th>
                   <th style={{ textAlign: "right" }}>Distance</th>
                   <th style={{ textAlign: "right" }}>Cycles</th>
-                  <th>Coverage</th>
                 </tr>
               </thead>
               <tbody>
@@ -331,8 +344,8 @@ export function WarrantySection({
                   const f = inferred[i]
                   return (
                     <tr key={p.policy_id ?? i}>
-                      <td style={{ fontWeight: 600 }}>{p.oem}</td>
-                      <td>{[p.vehicle_type, p.vehicle_model].filter(Boolean).join(" · ") || "All models"}</td>
+                      <td style={{ fontWeight: 600 }}>{p.oem_label ?? p.oem}</td>
+                      <td>{p.models ?? ([p.vehicle_type, p.vehicle_model].filter(Boolean).join(" · ") || "All models")}</td>
                       <td>{p.component ?? "battery"}</td>
                       <td style={{ textAlign: "right" }}>{p.max_years ? `${p.max_years} yrs` : "—"}</td>
                       <td style={{ textAlign: "right" }}>
@@ -348,12 +361,16 @@ export function WarrantySection({
                         {p.max_cycles ? (
                           formatIndian(p.max_cycles)
                         ) : f?.cycles != null ? (
-                          <span className="ins-inferred">≈ {formatIndian(roundTo(f.cycles, 10))}</span>
+                          <span
+                            className="ins-inferred"
+                            title={f.energy ? `${formatIndian(p.max_energy_kwh ?? 0)} kWh energy limit ÷ ${f.pack} kWh pack` : undefined}
+                          >
+                            ≈ {formatIndian(roundTo(f.cycles, 10))}
+                          </span>
                         ) : (
                           "—"
                         )}
                       </td>
-                      <td className="ins-wrap">{p.coverage ?? "—"}</td>
                     </tr>
                   )
                 })}

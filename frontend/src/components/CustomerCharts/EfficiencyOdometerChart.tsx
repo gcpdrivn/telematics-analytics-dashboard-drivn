@@ -7,11 +7,14 @@ import { TableSearch, matchesSearch } from "./TableSearch"
 import { LastGoodOdometerTag } from "../LastGoodOdometerTag"
 
 type VehicleType = "Bus" | "Truck"
-type Period = Extract<EnergyWindow, "7" | "3">
+type Period = Extract<EnergyWindow, "7" | "3" | "1">
 
+// "Last 1 day" appears only when the backend sends a 1-day window
+// (localhost, Fleetx's own mileage for yesterday).
 const PERIOD_OPTIONS: { value: Period; label: string }[] = [
   { value: "7", label: "Last 7 days" },
   { value: "3", label: "Last 3 days" },
+  { value: "1", label: "Last 1 day" },
 ]
 
 interface EffPoint {
@@ -38,6 +41,7 @@ function formatDay(iso: string): string {
 
 function periodText(period: Period, end: string | null): string {
   const n = Number(period)
+  if (n === 1) return end ? `km/kWh for ${formatDay(end)}` : "km/kWh for the last day"
   if (!end) return `km ÷ kWh over the last ${n} days`
   const start = new Date(`${end}T00:00:00`)
   start.setDate(start.getDate() - (n - 1))
@@ -45,6 +49,7 @@ function periodText(period: Period, end: string | null): string {
   return `km ÷ kWh over the last ${n} days (${formatDay(startIso)} – ${formatDay(end)})`
 }
 
+const daysLabel = (p: Period) => (p === "1" ? "last day" : `last ${p} days`)
 const fmtKm = (n: number) => `${Math.round(n).toLocaleString("en-IN")} km`
 const fmtEff = (n: number) => `${n.toFixed(2)} km/kWh`
 
@@ -74,6 +79,12 @@ export function EfficiencyOdometerChart({
   const busPoints = useMemo(() => toPoints(busRows), [busRows, period])
   const truckPoints = useMemo(() => toPoints(truckRows), [truckRows, period])
 
+  const hasOneDay = useMemo(
+    () => [...buses, ...trucks].some((v) => v.energy_windows?.["1"] != null),
+    [buses, trucks]
+  )
+  const periodOptions = PERIOD_OPTIONS.filter((o) => o.value !== "1" || hasOneDay)
+
   const windowEnd = useMemo(
     () => [...buses, ...trucks].find((v) => v.energy_window_end)?.energy_window_end ?? null,
     [buses, trucks]
@@ -101,7 +112,7 @@ export function EfficiencyOdometerChart({
         </p>
         <div className="eff-top-actions">
           <div className="customer-nav">
-            {PERIOD_OPTIONS.map((o) => (
+            {periodOptions.map((o) => (
               <button
                 key={o.value}
                 className={`seg-pill ${period === o.value ? "active" : ""}`}
@@ -180,9 +191,9 @@ function EfficiencyCard({
   const [hidden, setHidden] = useState<Set<CustomerName>>(new Set())
   const symbol = type === "Truck" ? "diamond" : "circle"
 
-  // Every customer of this type in scope gets a chip (fixed roster order), even
-  // if none of its vehicles is plotted, so the colour key stays stable.
-  const chipCustomers = ALL_CUSTOMERS.filter((c) => rows.some((v) => v.customer === c))
+  // A chip only for customers with at least one dot in this period (fixed
+  // roster order); customers with no kWh are listed in the "Not plotted" note.
+  const chipCustomers = ALL_CUSTOMERS.filter((c) => points.some((p) => p.v.customer === c))
 
   const toggle = (c: CustomerName) =>
     setHidden((prev) => {
@@ -213,7 +224,7 @@ function EfficiencyCard({
         [p.v.vehicle_type, (oemByCustomer[c] ?? "").replace(/\s*\((Bus|Truck)\)\s*$/, ""), p.v.vehicle_model]
           .filter(Boolean)
           .join(" · "),
-        p.kwh != null ? `${Math.round(p.kwh).toLocaleString("en-IN")} kWh in the last ${period} days` : "",
+        p.kwh != null ? `${Math.round(p.kwh).toLocaleString("en-IN")} kWh in the ${daysLabel(period)}` : "",
       ]),
       hovertemplate:
         `<b>%{customdata[0]} · ${c}</b>` +
@@ -257,7 +268,7 @@ function EfficiencyCard({
         <div className="eff-empty muted">
           {rows.length === 0
             ? "No vehicles of this type match the customer filter."
-            : `No vehicle has kWh from Fleetx in the last ${period} days, so there is nothing to plot.`}
+            : `No vehicle has kWh from Fleetx in the ${daysLabel(period)}, so there is nothing to plot.`}
         </div>
       ) : (
         <Plot
@@ -298,7 +309,7 @@ function EfficiencyCard({
 
       {missingByCustomer.length > 0 && (
         <div className="muted eff-foot">
-          Not plotted, no kWh from Fleetx in the last {period} days:{" "}
+          Not plotted, no kWh from Fleetx in the {daysLabel(period)}:{" "}
           {missingByCustomer.map(([c, n]) => `${c} (${n})`).join(", ")}
         </div>
       )}
@@ -317,7 +328,7 @@ function EfficiencyTable({ points, period }: { points: EffPoint[]; period: Perio
             <th>Customer</th>
             <th>Type</th>
             <th style={{ textAlign: "right" }}>Lifetime odometer</th>
-            <th style={{ textAlign: "right" }}>Energy, last {period} days</th>
+            <th style={{ textAlign: "right" }}>Energy, {daysLabel(period)}</th>
             <th style={{ textAlign: "right" }}>Efficiency</th>
           </tr>
         </thead>

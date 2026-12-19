@@ -18,6 +18,7 @@ export function Kpi({
   tag,
   valueExtra,
   children,
+  valueSize,
 }: {
   label: string
   value: string
@@ -26,6 +27,8 @@ export function Kpi({
   tag: TagKind
   /** Shown right after the number (e.g. a dropdown toggle). */
   valueExtra?: ReactNode
+  /** Font size of the value only (e.g. a plate number), label and sub-line unchanged. */
+  valueSize?: string
   /** Shown under the sub-line (e.g. the opened dropdown list). */
   children?: ReactNode
 }) {
@@ -35,7 +38,7 @@ export function Kpi({
         <div className="kpi-label">{label}</div>
         <Tag kind={tag} />
       </div>
-      <div className="kpi-num">
+      <div className="kpi-num" style={valueSize ? { fontSize: valueSize } : undefined}>
         {value} {unit && <span className="kpi-unit">{unit}</span>}
         {valueExtra}
       </div>

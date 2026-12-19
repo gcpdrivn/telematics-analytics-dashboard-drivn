@@ -172,6 +172,14 @@ export function UtilizationSection({
                   <strong>How to read this chart</strong>
                   <span>Green = actual, grey = customer estimate (full month, or ÷ 30 × days for a part month).</span>
                   <span>% = achievement = actual km ÷ customer estimate × 100.</span>
+                  <span className="ins-help-sub">Bands (by achievement %):</span>
+                  <span>Underutilized: below {th.underutilized_below_pct}%</span>
+                  <span>Below estimate: {th.underutilized_below_pct}% to under {th.meeting_from_pct}%</span>
+                  <span>Meeting estimate: {th.meeting_from_pct}% to {th.meeting_to_pct}%</span>
+                  <span>Exceeding estimate: over {th.meeting_to_pct}% up to {th.unusually_high_above_pct}%</span>
+                  <span>Unusually high: over {th.unusually_high_above_pct}% (check the estimate or the vehicle)</span>
+                  <span>Too little data: under {th.min_days_for_band} days of data · No customer estimate: none on file</span>
+                  <span className="ins-help-sub">Example: estimate 10,000 km, actual 10,500 km = 105% = Meeting estimate; 12,000 km = 120% = Exceeding estimate.</span>
                   <span>Click a bar to show that period in the table below.</span>
                   {series.some((p) => p.partial) && <span>* = period still in progress.</span>}
                 </span>
@@ -333,7 +341,7 @@ export function UtilizationSection({
                       {pr.estKm === null ? "—" : `${formatIndian(Math.round(pr.estKm))} km`}
                     </td>
                     <td style={{ textAlign: "right" }}>{pr.varianceKm === null ? "—" : `${formatIndian(Math.round(pr.varianceKm))} km`}</td>
-                    <td style={{ textAlign: "right", fontWeight: 700 }}>{pr.achPct === null ? "—" : `${Math.round(pr.achPct)}%`}</td>
+                    <td style={{ textAlign: "right", fontWeight: 700 }}>{pr.achPct === null ? "—" : `${pr.achPct.toFixed(1)}%`}</td>
                     <td>
                       <Chip text={pr.band} color={BAND_COLOR[pr.band]} />
                     </td>

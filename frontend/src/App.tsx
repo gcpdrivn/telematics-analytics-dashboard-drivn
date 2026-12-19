@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react"
-import { NavLink, Route, Routes, useLocation } from "react-router-dom"
+import { Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom"
 import { DateRangePicker } from "./components/DateRangePicker"
 import { FleetOdometerBanner } from "./components/FleetOdometerBanner"
 import { ThemeToggle } from "./components/ThemeToggle"
@@ -40,7 +40,7 @@ export default function App() {
         </div>
         <div className="header-controls">
           <nav className="header-segmented-nav">
-            <NavLink to={{ pathname: "/", search: location.search }} end className={navClass}>
+            <NavLink to={{ pathname: "/customers", search: location.search }} className={navClass}>
               Customers
             </NavLink>
             <NavLink to={{ pathname: "/buses", search: location.search }} className={navClass}>
@@ -68,7 +68,17 @@ export default function App() {
       </header>
 
       <Routes>
-        <Route path="/" element={<CustomersPage />} />
+        {/* Opening the dashboard lands on Insights (Customers if Insights is switched off). */}
+        <Route
+          path="/"
+          element={
+            InsightsPage ? (
+              <Navigate to={{ pathname: "/insights", search: location.search, hash: location.hash }} replace />
+            ) : (
+              <CustomersPage />
+            )
+          }
+        />
         <Route path="/buses" element={<BusesPage />} />
         <Route path="/trucks" element={<TrucksPage />} />
         <Route path="/customers" element={<CustomersPage />} />

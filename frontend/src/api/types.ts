@@ -46,6 +46,8 @@ export interface KpiSummary {
   peak_prior: string
   /** How many of total_vehicles have no km yet. */
   no_km_count?: number
+  /** Plates of the vehicles with no km yet. */
+  no_km_plates?: string[]
 }
 
 export interface CustomerProfile {
@@ -189,7 +191,7 @@ export interface VehicleRecord {
   energy_window_end?: string | null
 }
 
-export type EnergyWindow = "3" | "7" | "15"
+export type EnergyWindow = "1" | "3" | "7" | "15"
 
 export interface EnergyWindowStats {
   km: number

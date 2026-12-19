@@ -84,8 +84,8 @@ export function GlossaryPage() {
           </li>
           <li>
             <b>The date picker</b> applies to everything except the{" "}
-            <ChartLink to="/#lifetime-distance">Total Lifetime Distance</ChartLink> in the header and the{" "}
-            <ChartLink to="/#soh-odometer">Battery State of Health vs Latest Odometer</ChartLink> chart.
+            <ChartLink to="/customers#lifetime-distance">Total Lifetime Distance</ChartLink> in the header and the{" "}
+            <ChartLink to="/customers#soh-odometer">Battery State of Health vs Latest Odometer</ChartLink> chart.
           </li>
           <li>
             Names in <span className="chart-link-sample">green</span> link to that chart, keeping your date range.
@@ -139,13 +139,13 @@ export function GlossaryPage() {
       <Section id="page-by-page" title="Page by page">
         <h3 id="lifetime-vs-verified">Total Lifetime Distance vs Verified</h3>
         <p>
-          The <ChartLink to="/#lifetime-distance">header figure</ChartLink> is the sum of each vehicle's current
+          The <ChartLink to="/customers#lifetime-distance">header figure</ChartLink> is the sum of each vehicle's current
           odometer, whatever the filters, dated by the latest morning reading. Each vehicle's odometer comes from the
           daily 08:30 Fleetx reading, the same figure Fleetx shows. If that reading is missing, 0 or 10 lakh km or more,
           the vehicle's latest good odometer from its daily history is used instead.
         </p>
         <p>
-          <b>Verified</b> (on the <ChartLink to="/#kpi-cards">KPI cards</ChartLink>) rebuilds each vehicle's total:
+          <b>Verified</b> (on the <ChartLink to="/customers#kpi-cards">KPI cards</ChartLink>) rebuilds each vehicle's total:
           its first valid reading (or a corrected value from the vehicle master sheet), plus checked km in the selected
           dates, plus gap distance. It ignores readings of 0, above 15 lakh km or the stuck value 20,97,151 km, and any jump or drop of 1,500 km or more
           in a day. It does <b>not</b> catch smaller jumps or drops, quiet days during a reset, or a wrong first
@@ -165,7 +165,7 @@ export function GlossaryPage() {
         <p>On Lifetime with clean readings the two are almost equal.</p>
 
         <h3>
-          <ChartLink to="/#kpi-cards">KPI cards</ChartLink>
+          <ChartLink to="/customers#kpi-cards">KPI cards</ChartLink>
         </h3>
         <p>
           The cards follow the page (all customers, buses or trucks) and only count vehicles that drove in the range.{" "}
@@ -176,12 +176,12 @@ export function GlossaryPage() {
 
         <h3>Customers page</h3>
         <p>
-          <ChartLink to="/#key-customer-accounts">Key Customer Accounts</ChartLink>: one card per customer, most km
+          <ChartLink to="/customers#key-customer-accounts">Key Customer Accounts</ChartLink>: one card per customer, most km
           first. Per-vehicle figures are averages across the customer's vehicles that drove. Total Fleet Dist leaves out
           gap distance, so it can sit slightly below the KPI card's Under Operation.
         </p>
         <p>
-          <ChartLink to="/#uptime-calendar">Vehicle Uptime Calendar</ChartLink>: did each vehicle run each day? On days
+          <ChartLink to="/customers#uptime-calendar">Vehicle Uptime Calendar</ChartLink>: did each vehicle run each day? On days
           with no report, the odometer either side of the gap decides. Hover a cell for the reason.
         </p>
         <GTable
@@ -201,22 +201,22 @@ export function GlossaryPage() {
         </p>
         <ul>
           <li>
-            <ChartLink to="/#daily-distance-trajectory">Daily Distance Trajectory</ChartLink>: each customer's Avg
-            km/day per vehicle. <ChartLink to="/#fleet-distance-share">Fleet Distance Share</ChartLink>: each
+            <ChartLink to="/customers#daily-distance-trajectory">Daily Distance Trajectory</ChartLink>: each customer's Avg
+            km/day per vehicle. <ChartLink to="/customers#fleet-distance-share">Fleet Distance Share</ChartLink>: each
             customer's share of total km.
           </li>
           <li>
-            <ChartLink to="/#soh-odometer">Battery State of Health vs Latest Odometer</ChartLink>: one dot per
+            <ChartLink to="/customers#soh-odometer">Battery State of Health vs Latest Odometer</ChartLink>: one dot per
             vehicle from the ~08:30 IST morning reading (● bus, ◆ truck). Hollow = don't trust it: a flat 100% default,
             or a live odometer far below the vehicle's history (likely a reset).
           </li>
           <li>
-            <ChartLink to="/#distance-compartments">Daily Distance Compartments</ChartLink>: each cell is the share of
+            <ChartLink to="/customers#distance-compartments">Daily Distance Compartments</ChartLink>: each cell is the share of
             that day's vehicles in a distance band (0 km days included). Click a cell to list them in the{" "}
-            <ChartLink to="/#duty-inspector">Duty Inspector</ChartLink>.
+            <ChartLink to="/customers#duty-inspector">Duty Inspector</ChartLink>.
           </li>
           <li>
-            <ChartLink to="/#efficiency-odometer">Energy Efficiency vs Odometer</ChartLink>: one dot per vehicle, buses
+            <ChartLink to="/customers#efficiency-odometer">Energy Efficiency vs Odometer</ChartLink>: one dot per vehicle, buses
             and trucks side by side (● bus, ◆ truck). x = lifetime odometer (km); y = energy efficiency (km/kWh) = km ÷
             kWh over the last 7 or 3 days, from Fleetx. Not affected by the page's date range. Both charts share one
             y-axis range. A vehicle with no kWh in the chosen days is listed as not plotted.

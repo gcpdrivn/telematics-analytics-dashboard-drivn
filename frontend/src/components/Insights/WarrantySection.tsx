@@ -151,8 +151,17 @@ export function WarrantySection({
   const noAmcCustomers = [...customers].filter((c) => !vehicles.some((v) => v.customer === c && v.amc.length))
   const hasPolicies = policies.length > 0
   const active = entries.filter((e) => e.w.status === "Active").length
-  const expiring = entries.filter((e) => e.w.status === "Expiring soon").length
-  const nearDistance = new Set(entries.filter((e) => e.w.near_distance_limit).map((e) => e.v.plate)).size
+  // The vehicle that has covered the most of a limit (km or charge cycles), with its limit row.
+  const topBy = (kind: "distance" | "cycles") =>
+    entries
+      .flatMap((e) => e.limits.filter((l) => l.limit === kind && l.available && l.used != null).map((l) => ({ v: e.v, l })))
+      .reduce<{ v: InsightsVehicle; l: ShownLimit } | null>((a, b) => (!a || (b.l.used ?? 0) > (a.l.used ?? 0) ? b : a), null)
+  const topDistance = topBy("distance")
+  const topCycles = topBy("cycles")
+  const topSub = (t: { v: InsightsVehicle; l: ShownLimit } | null, unit: string, none: string) =>
+    t
+      ? `${t.l.inferred ? "≈ " : ""}${formatIndian(t.l.used ?? 0)} of ${formatIndian(t.l.limit_value ?? 0)} ${unit} (${t.l.used_pct ?? 0}%) · ${t.v.customer ?? "Unknown Customer"}`
+      : none
   const amcDue = inScopeContracts.filter((c) => c.status === "Renewal due" || c.status === "Expired").length
   const helpLines = policies
     .map((p, i) => ({ p, f: inferred[i] }))
@@ -186,15 +195,17 @@ export function WarrantySection({
       <div className="ins-kpis">
         <Kpi label="Active warranties" value={hasPolicies ? String(active) : "—"} sub={hasPolicies ? `Of ${entries.length} vehicle warranties` : "No warranty terms on file"} tag={hasPolicies ? "estimate" : "pending"} />
         <Kpi
-          label="Warranties approaching expiry"
-          value={hasPolicies ? String(expiring) : "—"}
-          sub={`First limit within ${th.warranty_expiring_days} days or nearly used up`}
+          label="Vehicle near charge cycles"
+          valueSize="1.45rem"
+          value={hasPolicies && topCycles ? topCycles.v.plate : "—"}
+          sub={hasPolicies ? topSub(topCycles, "cycles", "No vehicle with cycles worked out") : "No warranty terms on file"}
           tag={hasPolicies ? "estimate" : "pending"}
         />
         <Kpi
-          label="Vehicles near distance limit"
-          value={hasPolicies ? String(nearDistance) : "—"}
-          sub={`${th.near_distance_limit_pct}%+ of the distance limit used`}
+          label="Vehicle near distance limit"
+          valueSize="1.45rem"
+          value={hasPolicies && topDistance ? topDistance.v.plate : "—"}
+          sub={hasPolicies ? topSub(topDistance, "km", "No vehicle with a distance limit") : "No warranty terms on file"}
           tag={hasPolicies ? "estimate" : "pending"}
         />
         <Kpi
@@ -380,13 +391,6 @@ export function WarrantySection({
         )}
       </details>
 
-      <div className="panel">
-          <PanelHead title="Maintenance history & reminders" right={<Tag kind="pending" />} />
-          <Empty title="No maintenance data connected yet">
-            The FleetX MIS carries in-maintenance status, cost, due-in flags and last maintenance date. Once it is loaded, upcoming
-            reminders and service history appear here.
-          </Empty>
-      </div>
     </section>
   )
 }

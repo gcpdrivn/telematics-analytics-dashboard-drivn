@@ -45,3 +45,43 @@ def test_km_per_kwh_lifetime_windows_and_bad_days(monkeypatch):
     assert out.loc["A", "energy_windows"]["3"]["km_per_kwh"] == 0.6      # only 29 Nov is usable
     assert out.loc["A", "energy_window_end"] == "2026-11-29"           # latest usable complete day
     assert pd.isna(out.loc["B", "energy_km_per_kwh"])
+
+
+def test_energy_comes_from_override_device_utilization_from_dim_device(monkeypatch):
+    from types import SimpleNamespace
+
+    from ingestion import api_pipeline, bq_client, energy_devices
+
+    monkeypatch.setattr(energy_devices, "ENERGY_DEVICE_OVERRIDES", {"J": 99})
+    monkeypatch.setattr(bq_client, "get_client", lambda s: object())
+    monkeypatch.setattr(bq_client, "ensure_utilization_api_table", lambda c, s: None)
+    monkeypatch.setattr(bq_client, "ensure_energy_daily_table", lambda c, s: None)
+    monkeypatch.setattr(bq_client, "get_vehicle_fleetx_ids", lambda c, s: [("J", 1), ("K", 2)])
+    monkeypatch.setattr(api_pipeline.fleetx_client, "login", lambda: "tok")
+    trips = {
+        1: [_trip("2026-11-30 08:00:00", "2026-11-30 09:00:00", 40.0, 0.0)],   # OBD: km, no kWh
+        99: [_trip("2026-11-30 08:00:00", "2026-11-30 09:00:00", 45.0, 1.5)],  # _API: 30 kWh
+        2: [_trip("2026-11-30 08:00:00", "2026-11-30 09:00:00", 60.0, 0.6)],
+    }
+    fetched, daily_ids = [], []
+    monkeypatch.setattr(
+        api_pipeline, "_fetch_trips_relogin_once", lambda tok, fid, f, t: (fetched.append(fid), (trips[fid], tok))[1]
+    )
+    real_daily = api_pipeline.api_transform.aggregate_trips_to_daily
+    monkeypatch.setattr(
+        api_pipeline.api_transform, "aggregate_trips_to_daily",
+        lambda tr, plate, fid: (daily_ids.append((plate, fid)), real_daily(tr, plate, fid))[1],
+    )
+    util, energy = [], []
+    monkeypatch.setattr(bq_client, "load_utilization_api_rows", lambda c, s, df, a, b, plates=None: util.append(df))
+    monkeypatch.setattr(bq_client, "load_energy_daily_rows", lambda c, s, df, a, b, plates=None: energy.append(df))
+    settings = SimpleNamespace(
+        utilization_api_table_ref="u", energy_daily_table_ref="e",
+        fleetx_vehicle_map_file=SimpleNamespace(exists=lambda: False),
+    )
+    api_pipeline.run(settings, start_date=dt.date(2026, 11, 30), end_date=dt.date(2026, 11, 30))
+    e = energy[0].set_index("base_license_plate")
+    assert (e.loc["J", "kwh"], e.loc["J", "km_with_energy"], e.loc["J", "fleetx_vehicle_id"]) == (30.0, 45.0, 99)
+    assert e.loc["K", "kwh"] == 100.0
+    assert fetched == [1, 99, 2]
+    assert daily_ids == [("J", 1), ("K", 2)]  # utilization still from the dim_vehicle device

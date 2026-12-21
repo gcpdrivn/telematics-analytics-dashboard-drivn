@@ -43,9 +43,24 @@ CAMERA_DEVICE_TYPES = {"LCD603-2CH-CAT1", "FX20-L-2CH"}
 # TN14AW4806 (was 20KOBD; renamed on our side 8 Dec 2026): Fleetx renamed its
 # OBD device (3064403, dim_vehicle's fleetx_id) to
 # TN14AW4806_OBD on 3 Dec 2026, so the plate no longer matches by name.
+#
+# MH12ZU6495 (9 Dec 2026): its tracker is named MH12ZU6495GPS, a suffix
+# plate_key() doesn't strip, and its other device is a DashCam -- so it had no
+# morning reading at all. The GPS device's odometer is what Fleetx shows.
 DEVICE_PLATE_ALIASES: dict[int, str] = {
     3044779: "CH3105063",
     3064403: "TN14AW4806",
+    3141395: "MH12ZU6495",
+}
+
+# Vehicles whose odometer and SoH are read from one fixed device instead of
+# the usual choice below: the device whose odometer Fleetx itself shows for
+# the vehicle (9 Dec 2026, on the user's instruction). DL1PE0508's usual pick,
+# its _OBD device, ran ahead of what Fleetx shows; Fleetx's figure comes from
+# its _API device. If that device is missing from a ping, the usual choice
+# applies.
+DEVICE_OVERRIDES: dict[str, int] = {
+    "DL1PE0508": 3095419,  # DL1PE0508_API
 }
 
 # In order of preference. evSOH is what the bus CAN devices report;
@@ -134,7 +149,8 @@ def extract_rows(live_devices: list[dict[str, Any]], vehicles: list[tuple[str, i
     rows = []
     for key, devices in candidates.items():
         plate, fleetx_id = plates[key]
-        best = max(
+        forced = [d for d in devices if d["fleetx_vehicle_id"] == DEVICE_OVERRIDES.get(plate)]
+        best = forced[0] if forced else max(
             devices,
             key=lambda d: (d["soh_pct"] is not None, d["fleetx_vehicle_id"] == fleetx_id, d["reported_at"] or epoch),
         )

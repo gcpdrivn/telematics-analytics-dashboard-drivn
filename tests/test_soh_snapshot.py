@@ -59,6 +59,24 @@ def test_aliased_device_maps_to_its_plate_even_as_a_dashcam():
     assert pd.isna(row.soh_pct)
 
 
+def test_gps_suffixed_tracker_is_matched_by_its_alias():
+    live = [
+        _device("MH12ZU6495GPS", 3141395, odo=16_527.2, deviceType="S-2437"),
+        _device("MH12ZU6495", 3112257, odo=10_743.5, deviceType="LCD603-2CH-CAT1"),
+    ]
+    row = extract_rows(live, [("MH12ZU6495", None)]).iloc[0]
+    assert (row.fleetx_device, row.odometer_raw_km) == ("MH12ZU6495GPS", 16_527.2)
+
+
+def test_device_override_beats_the_usual_choice():
+    live = [
+        _device("DL1PE0508_OBD", 3044855, odo=2_438.8, deviceType="S-2435", soh="100"),
+        _device("DL1PE0508_API", 3095419, odo=2_423.7, deviceType="TPAPI"),
+    ]
+    row = extract_rows(live, [("DL1PE0508", 3044855)]).iloc[0]
+    assert (row.fleetx_device, row.odometer_raw_km) == ("DL1PE0508_API", 2_423.7)
+
+
 # --- combine ----------------------------------------------------------------
 
 

@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 
-from ingestion import api_transform, bq_client, fleetx_client, fleetx_vehicle_map
+from ingestion import api_transform, bq_client, energy_devices, fleetx_client, fleetx_vehicle_map
 from ingestion.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,19 @@ def run(
                     break
 
         daily_df = api_transform.aggregate_trips_to_daily(trips, plate, used_fleetx_id)
-        energy_df = api_transform.aggregate_trips_to_energy_daily(trips, plate, used_fleetx_id)
+        energy_trips, energy_id = trips, used_fleetx_id
+        override_id = energy_devices.energy_device(plate)
+        if override_id is not None and override_id != used_fleetx_id:
+            # kWh lives on another of this vehicle's devices (see energy_devices).
+            try:
+                energy_trips, token = _fetch_trips_relogin_once(token, override_id, from_ms, to_ms)
+                energy_id = override_id
+            except requests.RequestException:
+                logger.exception(
+                    "%s: energy device %d fetch failed -- energy from fleetx_id=%d instead.",
+                    plate, override_id, used_fleetx_id,
+                )
+        energy_df = api_transform.aggregate_trips_to_energy_daily(energy_trips, plate, energy_id)
         if not energy_df.empty:
             energy_frames.append(energy_df)
         if daily_df.empty:

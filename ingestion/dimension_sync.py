@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -98,6 +99,55 @@ def map_tag(tag: str) -> str | None:
     return CUSTOMER_TAGS.get(tag.strip().upper())
 
 
+# Vehicles that must never be added to the dashboard, whatever their Fleetx
+# tags say: test devices and vehicles removed on request (DL1PE0313 test
+# vehicle; MH14NE2625; PUNEE33 removed 1 Dec 2026). Compared
+# with the RTO code's leading zero folded (DL01PD9317 == DL1PD9317).
+EXCLUDED_PLATES = frozenset({"DL1PE0313", "MH14NE2625", "PUNEE33"})  # DL01PD9317 re-added 19 Dec 2026
+
+
+def _plate_key(plate: str) -> str:
+    return re.sub(r"^([A-Z]{2})0(\d)", r"\1\2", str(plate).strip().upper())
+
+
+_EXCLUDED_KEYS = frozenset(_plate_key(p) for p in EXCLUDED_PLATES)
+
+
+def is_excluded(plate: str) -> bool:
+    return _plate_key(plate) in _EXCLUDED_KEYS
+
+
+def restrict_to_additions(vehicles: Plan, customers: Plan, report_skipped: bool = True) -> tuple[Plan, Plan]:
+    """Add-only view of a full sync plan, for the unattended job: keeps only
+    the vehicles to add or reactivate (and any brand-new customer they
+    need). Deactivations, field changes and lifecycle back-fills are dropped
+    -- they are reported as a warning, and remain a manual seed-dimensions
+    run. MERGE never deletes, so rows not written are left exactly as they
+    are."""
+    keep = set(vehicles.added) | set(vehicles.reactivated)
+    v = Plan(rows=vehicles.rows[vehicles.rows["base_license_plate"].isin(keep)].reset_index(drop=True))
+    v.added = list(vehicles.added)
+    v.reactivated = list(vehicles.reactivated)
+    v.issues = list(vehicles.issues)
+    skipped = []
+    if vehicles.deactivated:
+        skipped.append(f"{len(vehicles.deactivated)} deactivation(s)")
+    if vehicles.changed:
+        skipped.append(f"{len(vehicles.changed)} field change(s)")
+    # report_skipped=False for the API reader: it never looks up vehicles
+    # already active, so their "deactivations"/"changes" are not real.
+    if skipped and report_skipped:
+        v.issues.append(
+            "Add-only: not applied -- " + ", ".join(skipped)
+            + ". Run seed-dimensions by hand for those."
+        )
+
+    needed = set(v.rows["customer_name"].dropna())
+    c = Plan(rows=customers.rows[customers.rows["customer_name"].isin(set(customers.added) & needed)].reset_index(drop=True))
+    c.added = [n for n in customers.added if n in needed]
+    return v, c
+
+
 def _missing(val) -> bool:
     if val is None:
         return True
@@ -154,6 +204,15 @@ class VehicleInputs:
     # excess km terms sheet (excess_km.read_excess_km_terms). None means the
     # sheet wasn't available -- every vehicle keeps its current terms.
     excess_km_terms: dict[str, dict[str, float]] | None = None
+    # When set (the add-only job uses UNTAGGED_CUSTOMER), a NEW vehicle with
+    # no customer tag, or only tags not in CUSTOMER_TAGS, is added under this
+    # customer instead of being skipped. None keeps the manual-run rule:
+    # untagged vehicles are not added.
+    untagged_customer: str | None = None
+
+
+# Catch-all customer for vehicles with no (known) customer tag in Fleetx.
+UNTAGGED_CUSTOMER = "Unknown Customer"
 
 
 @dataclass
@@ -207,6 +266,12 @@ def plan_vehicles(inputs: VehicleInputs, now: dt.datetime) -> Plan:
         if existing is not None:
             issues.append(f"{plate}: {reason} -- keeping current customer '{existing['customer_name']}'.")
             export_customer[plate] = str(existing["customer_name"])
+        elif inputs.untagged_customer and len(mapped) == 0:
+            # No customer tag (or only tags not in CUSTOMER_TAGS): filed
+            # under the catch-all customer. Two conflicting customer tags
+            # are never resolved this way -- that is a guess.
+            issues.append(f"{plate}: {reason} -- added as '{inputs.untagged_customer}'.")
+            export_customer[plate] = inputs.untagged_customer
         else:
             issues.append(f"{plate}: {reason} -- not added.")
             export_customer[plate] = None

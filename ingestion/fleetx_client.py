@@ -79,3 +79,13 @@ def get_live(token: str) -> list[dict[str, Any]]:
     resp = requests.get(f"{BASE_URL}/api/v1/analytics/live", headers=auth_headers(token), timeout=60)
     resp.raise_for_status()
     return resp.json().get("vehicles", [])
+
+
+def get_vehicle(token: str, vehicle_id: int) -> dict[str, Any]:
+    """One device's admin record -- the only place its tags (customer tags
+    such as 'Zingbus', type 'CUSTOMER') are exposed. Used by the API vehicle
+    reader (fleetx_vehicle_map.read_api_vehicles) for new plates only."""
+    resp = requests.get(f"{BASE_URL}/api/v1/vehicles/{vehicle_id}", headers=auth_headers(token), timeout=TIMEOUT)
+    resp.raise_for_status()
+    body = resp.json()
+    return body.get("vehicle", body)

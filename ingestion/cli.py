@@ -320,6 +320,15 @@ def main_seed_dimensions() -> None:
         "--no-backfill", action="store_true",
         help="Don't pull the history of newly added/reactivated vehicles after applying.",
     )
+    parser.add_argument(
+        "--from-api", action="store_true",
+        help="Read the vehicle list from the Fleetx API instead of the Excel export. Requires --add-only.",
+    )
+    parser.add_argument(
+        "--add-only", action="store_true",
+        help="Only add new vehicles and reactivate returning ones: no deactivations or field changes. "
+        f"Stops if more than {seed_dimensions.MAX_NEW_PER_RUN} would be added in one run.",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="Enable debug logging.")
     args = parser.parse_args()
     _configure_logging(args.verbose)
@@ -327,7 +336,8 @@ def main_seed_dimensions() -> None:
     settings = load_settings()
     try:
         seed_dimensions.run(
-            settings, dry_run=args.dry_run, assume_yes=args.yes, backfill=not args.no_backfill
+            settings, dry_run=args.dry_run, assume_yes=args.yes, backfill=not args.no_backfill,
+            source="api" if args.from_api else "excel", add_only=args.add_only,
         )
     except seed_dimensions.SyncAborted as exc:
         print(f"\nAborted: {exc}", file=sys.stderr)

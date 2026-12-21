@@ -24,9 +24,19 @@ import sys
 from typing import Callable
 
 import pandas as pd
+import requests
 from google.api_core.exceptions import NotFound
 
-from ingestion import bq_client, dimension_sync, excess_km, fleetx_vehicle_map, vehicle_backfill, vehicle_master
+from ingestion import (
+    api_transform,
+    bq_client,
+    dimension_sync,
+    excess_km,
+    fleetx_client,
+    fleetx_vehicle_map,
+    vehicle_backfill,
+    vehicle_master,
+)
 from ingestion.config import Settings
 from ingestion.odometer_resolver import GARBAGE_ABS_THRESHOLD_KM, OVERFLOW_SENTINEL_KM
 from ingestion.schema import DIM_CUSTOMER_SCHEMA, DIM_VEHICLE_SCHEMA
@@ -34,6 +44,61 @@ from ingestion.schema import DIM_CUSTOMER_SCHEMA, DIM_VEHICLE_SCHEMA
 logger = logging.getLogger(__name__)
 
 BACKUP_RETENTION_DAYS = 30
+
+# Add-only (scheduled) runs stop if more than this many vehicles would be
+# added or reactivated at once -- a bad or partial Fleetx reply must never
+# flood the dashboard. A person can still run without --add-only.
+MAX_NEW_PER_RUN = 20
+# The API reader refuses a device list with fewer real plates than this
+# (160 active today), so an outage or a partial reply aborts the run.
+MIN_API_PLATES = 100
+
+
+def _read_api_vehicles(skip_plates: set[str]) -> fleetx_vehicle_map.ApiReadResult:
+    """Live Fleetx device list, with tags looked up only for plates that are
+    not already active on the dashboard."""
+    token = fleetx_client.login()
+
+    def fetch(vehicle_id: int) -> dict:
+        # A few devices in the live list have no admin record (404) -- treat
+        # as "no tags": an untagged vehicle is never added, so this is safe.
+        try:
+            return fleetx_client.get_vehicle(token, vehicle_id)
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                logger.warning("Fleetx has no admin record for device %s -- no tags read.", vehicle_id)
+                return {"id": vehicle_id, "tags": None}
+            raise
+
+    return fleetx_vehicle_map.read_api_vehicles(
+        fleetx_client.get_live(token), fetch, skip_plates, device_km_fn(token)
+    )
+
+
+def device_km_fn(token: str, days: int = fleetx_vehicle_map.DEVICE_KM_DAYS):
+    """device_km(vehicle_id) -> trip km over the last `days` full IST days,
+    each trip capped at the plausible daily maximum so a glitching device
+    can't win the device choice."""
+    ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+    today = dt.datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+    from_ms = int((today - dt.timedelta(days=days)).timestamp() * 1000)
+    to_ms = int(today.timestamp() * 1000) - 1
+
+    def device_km(vehicle_id: int) -> float:
+        try:
+            trips = fleetx_client.get_trips(token, vehicle_id, from_ms, to_ms)
+        except requests.HTTPError:
+            logger.warning("Could not read trips for device %s -- counted as 0 km.", vehicle_id)
+            return 0.0
+        total = 0.0
+        for t in trips:
+            s, e = t.get("sOdo"), t.get("eOdo")
+            if s is None or e is None:
+                continue
+            total += min(max(float(e) - float(s), 0.0), api_transform.MAX_PLAUSIBLE_DAILY_DISTANCE_KM)
+        return total
+
+    return device_km
 
 # DL1PD9284's uploader-labeled 'OBD' device (2494780) is confirmed dead --
 # zero trips over a 46-day live check, while its API/AIS140 device
@@ -186,20 +251,67 @@ def run(
     client=None,
     backfill: bool = True,
     backfill_fn: Callable | None = None,
+    source: str = "excel",
+    add_only: bool = False,
+    max_new: int | None = None,
+    read_api_fn: Callable | None = None,
 ) -> str:
     """Returns 'no-changes', 'dry-run' or 'applied'; raises SyncAborted (or
-    fleetx_vehicle_map.ExportFileError) without writing anything otherwise."""
+    fleetx_vehicle_map.ExportFileError) without writing anything otherwise.
+
+    source="api" reads the vehicle list from the Fleetx API instead of the
+    Excel export (only vehicles not already active are looked up). add_only
+    keeps only additions and reactivations (see
+    dimension_sync.restrict_to_additions) and stops if more than max_new
+    (default MAX_NEW_PER_RUN) vehicles would be added in one run."""
     if interactive is None:
         interactive = sys.stdin.isatty()
     client = client or bq_client.get_client(settings)
+    if max_new is None:
+        max_new = MAX_NEW_PER_RUN
+    if source == "api" and not add_only:
+        # The API reader returns only vehicles not already active; a full
+        # sync against it would plan every active vehicle as deactivated.
+        raise SyncAborted("--from-api works only with --add-only.")
 
-    try:
-        export, skipped_non_plate = fleetx_vehicle_map.read_export_vehicles(
-            settings.fleetx_vehicle_map_file
-        )
-    except fleetx_vehicle_map.ExportFileError as exc:
-        raise SyncAborted(f"Vehicle export rejected: {exc}") from exc
-    if not any(dimension_sync.map_tag(t) for v in export.values() for t in v.tags):
+    current_vehicles = _read_current(client, settings.dim_vehicle_table_ref, dry_run)
+    api_extra: dict = {}
+    if source == "api":
+        active_plates = set()
+        if not current_vehicles.empty:
+            is_active = current_vehicles.get("is_active", pd.Series(True, index=current_vehicles.index))
+            active_plates = set(
+                current_vehicles.loc[is_active.map(lambda v: v is not False), "base_license_plate"].astype(str)
+            )
+        try:
+            result = (read_api_fn or _read_api_vehicles)(active_plates)
+        except fleetx_vehicle_map.ExportFileError as exc:
+            raise SyncAborted(f"Fleetx vehicle list rejected: {exc}") from exc
+        export, skipped_non_plate = result.vehicles, result.skipped_non_plate
+        if len(result.seen_plates) < MIN_API_PLATES:
+            raise SyncAborted(
+                f"Fleetx API listed only {len(result.seen_plates)} plated vehicle(s) (expected at least "
+                f"{MIN_API_PLATES}) -- refusing to sync against a partial list."
+            )
+        api_extra = {
+            "seen": result.seen_plates,
+            "active": active_plates,
+            "removed_devices": result.removed_devices,
+            "test_devices": result.test_devices,
+        }
+    else:
+        try:
+            export, skipped_non_plate = fleetx_vehicle_map.read_export_vehicles(
+                settings.fleetx_vehicle_map_file
+            )
+        except fleetx_vehicle_map.ExportFileError as exc:
+            raise SyncAborted(f"Vehicle export rejected: {exc}") from exc
+
+    excluded = sorted(p for p in export if dimension_sync.is_excluded(p))
+    for p in excluded:
+        del export[p]
+
+    if source != "api" and not any(dimension_sync.map_tag(t) for v in export.values() for t in v.tags):
         raise SyncAborted(
             f"No vehicle in '{settings.fleetx_vehicle_map_file.name}' carries a known customer "
             "tag -- refusing to sync against it (wrong or corrupt export?)."
@@ -208,7 +320,6 @@ def run(
     if not dry_run:
         # Non-destructive: creates missing tables / adds new NULLABLE columns.
         bq_client.ensure_schema(client, settings)
-    current_vehicles = _read_current(client, settings.dim_vehicle_table_ref, dry_run)
     current_customers = _read_current(client, settings.dim_customer_table_ref, dry_run)
 
     master: dict[str, dict] = {}
@@ -249,12 +360,34 @@ def run(
             starting_odometer=starting_odometer,
             fleetx_id_overrides=FLEETX_ID_MANUAL_OVERRIDES,
             excess_km_terms=excess_km_terms,
+            # Add-only (the scheduled job): untagged new vehicles are added
+            # as "Unknown Customer" rather than skipped (user rule, 17 Dec 2026).
+            untagged_customer=dimension_sync.UNTAGGED_CUSTOMER if add_only else None,
         ),
         now,
     )
     customer_plan = dimension_sync.plan_customers(
         current_customers, set(vehicle_plan.rows["customer_name"].dropna())
     )
+    for p in excluded:
+        vehicle_plan.issues.append(f"{p}: on the excluded list (EXCLUDED_PLATES) -- never added.")
+    if add_only:
+        vehicle_plan, customer_plan = dimension_sync.restrict_to_additions(
+            vehicle_plan, customer_plan, report_skipped=source != "api"
+        )
+    if api_extra:
+        not_in_fleetx = sorted(api_extra["active"] - api_extra["seen"])
+        if not_in_fleetx:
+            vehicle_plan.issues.append(
+                f"{len(not_in_fleetx)} active dashboard vehicle(s) not in Fleetx's live list "
+                f"(removed or renamed in Fleetx; left unchanged): {', '.join(not_in_fleetx)}"
+            )
+        print(
+            f"Fleetx API: {len(api_extra['seen'])} vehicle(s) listed; "
+            f"{len(api_extra['seen'] & api_extra['active'])} already active on the dashboard; "
+            f"{len(export)} looked up for addition; {api_extra['removed_devices']} REMOVED device(s) "
+            f"and {api_extra['test_devices']} TEST device(s) ignored."
+        )
 
     active = current_vehicles.get("is_active", pd.Series(dtype=object))
     print(
@@ -262,7 +395,7 @@ def run(
             vehicle_plan,
             customer_plan,
             {
-                "export_file": settings.fleetx_vehicle_map_file,
+                "export_file": "Fleetx API (live device list)" if source == "api" else settings.fleetx_vehicle_map_file,
                 "export_vehicles": len(export),
                 "export_skipped_non_plate": skipped_non_plate,
                 "current_total": len(current_vehicles),
@@ -273,9 +406,18 @@ def run(
 
     if not vehicle_plan.has_changes and not customer_plan.has_changes:
         return "no-changes"
+    n_new = len(vehicle_plan.added) + len(vehicle_plan.reactivated)
+    too_many = add_only and n_new > max_new
+    if too_many:
+        print(
+            f"\n!! {n_new} vehicle(s) would be added/reactivated -- above the add-only limit of {max_new}. "
+            "A real run stops here without writing; check the Fleetx tags, then run by hand if it is right."
+        )
     if dry_run:
         print("\nDry run -- nothing written.")
         return "dry-run"
+    if too_many:
+        raise SyncAborted(f"{n_new} new vehicle(s) is above the add-only limit of {max_new} -- nothing written.")
 
     _confirm(vehicle_plan, assume_yes, interactive, prompt)
 

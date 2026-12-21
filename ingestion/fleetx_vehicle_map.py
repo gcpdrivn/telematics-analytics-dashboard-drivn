@@ -223,3 +223,138 @@ def non_dashcam_candidate_ids(path: Path, plate: str) -> list[int]:
             if fleetx_id not in ordered_ids:
                 ordered_ids.append(fleetx_id)
     return ordered_ids
+
+
+# ------------------------------------------------------------------ API reader
+# The same records as read_export_vehicles(), built from the Fleetx API
+# instead of the hand-downloaded Excel export, for the scheduled
+# vehicle-addition job (`seed-dimensions --from-api --add-only`).
+#
+# Rules (agreed 17 Dec 2026):
+# - Vehicle key: the real registration plate at the START of the device name
+#   (DL1PE0426C -> DL1PE0426, MH12ZU6495GPS -> MH12ZU6495), so a vehicle's
+#   extra devices never become separate vehicles. A name with no plate in it
+#   (a VIN or other code -- new vehicles often have no plate yet) is a
+#   vehicle on its own, keyed by the name minus OBD/API/CAM suffixes. Names
+#   shorter than MIN_VEHICLE_NAME_LEN characters are ignored (junk codes).
+# - Device: the API gives no group names (OBD / DashCam / API), so the
+#   device is chosen by data: the non-DashCam device with the most trip km
+#   over the last DEVICE_KM_DAYS days (each trip capped at a plausible
+#   daily distance); if none logged km, the one with the highest odometer.
+#   A DashCam device is used only when it is the vehicle's only device.
+# - Tags live only on each device's admin record (one API call per device),
+#   so they -- and the trip km -- are fetched only for vehicles not already
+#   active on the dashboard (`skip_plates`).
+# - Devices whose live status is REMOVED are ignored.
+
+MIN_VEHICLE_NAME_LEN = 6
+DEVICE_KM_DAYS = 7
+_PLATE_PREFIX_RE = re.compile(r"^([A-Z]{2}\d{1,2}[A-Z]{1,3}\d{4})")
+_PLATE_PREFIX_RE_3 = re.compile(r"^([A-Z]{2}\d{1,2}[A-Z]{1,3}\d{3})(?!\d)")
+
+
+def vehicle_key(number: str) -> str:
+    """The vehicle a Fleetx device belongs to: the real plate at the start of
+    its name if there is one, else the name minus OBD/API/CAM suffixes."""
+    text = str(number).strip().upper().split("_")[0]
+    m = _PLATE_PREFIX_RE.match(text) or _PLATE_PREFIX_RE_3.match(text)
+    return m.group(1) if m else _base_plate(number)
+
+
+def _is_cam(number: str) -> bool:
+    return "CAM" in str(number).upper()
+
+
+def _tag_names(record: dict) -> list[str]:
+    names = []
+    for tag in record.get("tags") or []:
+        name = _clean(tag.get("name") if isinstance(tag, dict) else tag)
+        if name:
+            names.append(name)
+    return names
+
+
+@dataclass(frozen=True)
+class ApiReadResult:
+    vehicles: dict[str, ExportVehicle]  # candidate vehicles only (not in skip_plates)
+    skipped_non_plate: int  # device rows ignored for a too-short name
+    seen_plates: frozenset[str]  # every vehicle key Fleetx lists (any status but REMOVED)
+    removed_devices: int  # devices ignored for live status REMOVED
+    test_devices: int  # devices ignored for a TEST tag
+
+
+def choose_device(devices: list[dict], device_km) -> tuple[int | None, str]:
+    """devices: live records of one vehicle. device_km(vehicle_id) -> trip km
+    over the last DEVICE_KM_DAYS days. Returns (vehicleId, reason)."""
+    non_cam = [d for d in devices if not _is_cam(d["vehicleNumber"])]
+    pool = non_cam or devices  # a DashCam only when it is the only device
+    if len(pool) == 1:
+        return int(pool[0]["vehicleId"]), "only usable device"
+    km = {int(d["vehicleId"]): float(device_km(int(d["vehicleId"])) or 0) for d in pool}
+    best = max(km.values())
+    if best > 0:
+        top = [i for i, v in km.items() if v == best]
+        return top[0], f"most trip km in {DEVICE_KM_DAYS} days ({best:,.0f} km)"
+    odo = {int(d["vehicleId"]): float(d.get("totalOdometer") or 0) for d in pool}
+    best_odo = max(odo.values())
+    if best_odo > 0:
+        return max(odo, key=odo.get), "no trips yet; highest odometer"
+    return None, f"ambiguous: {len(pool)} devices, no trips and no odometer"
+
+
+def read_api_vehicles(
+    live_devices: list[dict],
+    fetch_vehicle,
+    skip_plates: set[str] | frozenset[str] = frozenset(),
+    device_km=None,
+) -> ApiReadResult:
+    """live_devices: fleetx_client.get_live() output (one record per device).
+    fetch_vehicle(vehicle_id) -> that device's admin record (with 'tags').
+    device_km(vehicle_id) -> trip km over the last DEVICE_KM_DAYS days (only
+    called when a vehicle has several usable devices; None counts as 0).
+    skip_plates: vehicles already active on the dashboard -- no lookups and
+    no record for these (the add-only job never changes them)."""
+    device_km = device_km or (lambda _i: 0.0)
+    by_vehicle: dict[str, list[dict]] = {}
+    removed = skipped = 0
+    for d in live_devices:
+        if str(d.get("currentStatus") or "").upper() == "REMOVED":
+            removed += 1
+            continue
+        number = str(d.get("vehicleNumber") or "").strip()
+        if not number or d.get("vehicleId") is None:
+            continue
+        key = vehicle_key(number)
+        if len(key) < MIN_VEHICLE_NAME_LEN:
+            skipped += 1
+            continue
+        by_vehicle.setdefault(key, []).append(d)
+    if not by_vehicle:
+        raise ExportFileError("Fleetx API returned no devices.")
+
+    vehicles: dict[str, ExportVehicle] = {}
+    test_devices = 0
+    for key, devices in sorted(by_vehicle.items()):
+        if key in skip_plates:
+            continue
+        tags_by_id = {int(d["vehicleId"]): _tag_names(fetch_vehicle(int(d["vehicleId"]))) for d in devices}
+        kept = [d for d in devices if not any(t.upper() == "TEST" for t in tags_by_id[int(d["vehicleId"])])]
+        test_devices += len(devices) - len(kept)
+        if not kept:
+            continue
+        fleetx_id, reason = choose_device(kept, device_km)
+        chosen = next((d for d in kept if int(d["vehicleId"]) == fleetx_id), kept[0])
+        maker = _clean(chosen.get("vehicleMake"))
+        model = _clean(chosen.get("vehicleModel"))
+        if maker == _JUNK_MAKER:
+            maker = model = None
+        vehicles[key] = ExportVehicle(
+            plate=key,
+            tags=frozenset(t for d in kept for t in tags_by_id[int(d["vehicleId"])]),
+            fleetx_id=fleetx_id,
+            fleetx_reason=reason,
+            vehicle_maker=maker,
+            vehicle_model=model,
+            vehicle_type=_clean(chosen.get("vehicleTypeValue")),
+        )
+    return ApiReadResult(vehicles, skipped, frozenset(by_vehicle), removed, test_devices)

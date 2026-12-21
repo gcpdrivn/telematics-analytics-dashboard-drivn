@@ -5,7 +5,8 @@ import io
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from backend import data_loader, metrics
 from backend.excel_export import build_uptime_workbook
@@ -20,9 +21,9 @@ def _load_scoped(customer: str | None) -> pd.DataFrame:
     """Full (unfiltered-by-date) cleaned/joined history, optionally scoped to
     one customer -- gap-boundary lookups need dates outside the eventual
     display window to still be resolvable."""
-    tables = data_loader.get_tables()
-    df_full = metrics.clean_and_join(tables["raw_utilization"], tables["dim_vehicle"], tables["dim_customer"])
-    df_full = data_loader.apply_fleetx_distance(df_full)  # LOCAL-ONLY Fleetx mirror, else a no-op
+    # Cached full history (clean_and_join + the LOCAL-ONLY Fleetx mirror);
+    # filtering below returns a new frame, so the cached one is never changed.
+    df_full = data_loader.get_uptime_base()
     if customer and customer != "All":
         if customer not in metrics.CUSTOMERS:
             raise HTTPException(400, f"customer must be one of {VALID_CUSTOMERS}")
@@ -51,6 +52,16 @@ def uptime(
     end_date: dt.date | None = None,
     customer: str | None = Query(None),
 ):
+    # The encoded JSON (several MB for Lifetime) is cached per request key,
+    # so repeat views skip both the classification and the serialization.
+    body = data_loader.cached_uptime_response(
+        (customer or "All", start_date, end_date),
+        lambda: JSONResponse(jsonable_encoder(_uptime_payload(start_date, end_date, customer))).body,
+    )
+    return Response(content=body, media_type="application/json")
+
+
+def _uptime_payload(start_date: dt.date | None, end_date: dt.date | None, customer: str | None) -> dict:
     df_full = _load_scoped(customer)
     if df_full.empty:
         return {

@@ -23,3 +23,4 @@ def crosstab_matrix(
     matrix = data_loader.get_crosstab_matrix(start_date, end_date)
     entry = matrix["customers"][customer]
     return {"customer": customer, "dates": matrix["dates"], **entry}
+

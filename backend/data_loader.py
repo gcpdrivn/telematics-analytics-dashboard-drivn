@@ -15,6 +15,7 @@ import logging
 import os
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -153,6 +154,87 @@ def apply_fleetx_distance(df_clean: pd.DataFrame) -> pd.DataFrame:
     return df_clean
 
 
+# LOCAL-ONLY daily km from Fleetx's daily-data API
+# (local/build_daily_api.py -> local/fleetx/daily_api.pkl), set by
+# LOCAL_DAILY_KM_SOURCE in the local .env -- never on Cloud Run:
+#   api       (5 Dec 2026, "Option 2") API km where the API has the day,
+#             the previous localhost km (Option A + odometer) elsewhere
+#   api_only  (7 Dec 2026) API km only: no Option A snapshot, no odometer
+#             difference, no reported-km fallback; a day the API lacks keeps
+#             its row (hours, odometer) with blank km
+# Remove the line and restart to go back to the previous localhost numbers.
+_DAILY_KM_SOURCE = os.environ.get("LOCAL_DAILY_KM_SOURCE", "").strip().lower()
+DAILY_API_ADDED_COL = "Added From Daily API"
+NO_API_DAY_COL = "No Daily API Day"
+
+
+def daily_km_api_only() -> bool:
+    return _DAILY_KM_SOURCE == "api_only"
+# Per-day columns left blank on a day added from the API (it carries km only).
+_STATIC_COLS = (
+    "License Plate / Vehicle Number", "Base License Plate", "Vehicle Name", "Group Name",
+    "Vehicle Type", "Vehicle Maker", "Vehicle Model", "Customer", "Customer_OEM",
+    "Device Installation Date", "Starting Odometer", "Vehicle OEM",
+)
+
+
+def apply_daily_api_distance(df_clean: pd.DataFrame) -> pd.DataFrame:
+    """Daily Distance = Fleetx daily-data API km wherever the API has that
+    vehicle-day; every other day keeps the km it already had. A vehicle-day
+    the API has but the dashboard has no row for is added (km only -- no
+    hours, odometer or location), and flagged so daily hours/day leaves it
+    out. Days at or above the plausibility cap are device faults, blanked.
+    Only vehicles already on the dashboard are touched. No-op unless
+    LOCAL_DAILY_KM_SOURCE is api / api_only and the file exists. In api_only
+    mode a day the API lacks gets blank km (flagged NO_API_DAY_COL)."""
+    if _DAILY_KM_SOURCE not in ("api", "api_only"):
+        return df_clean
+    path = Path(__file__).resolve().parent.parent / "local" / "fleetx" / "daily_api.pkl"
+    if not path.exists():
+        logger.warning("LOCAL_DAILY_KM_SOURCE=api but %s is missing -- run local/build_daily_api.py", path)
+        return df_clean
+    api = pd.read_pickle(path)
+    api["date"] = pd.to_datetime(api["date"])
+    api = api[api["base_license_plate"].isin(set(df_clean["Base License Plate"]))]
+    km = api.set_index(["base_license_plate", "date"])["km"]
+    km = km.where(km < MAX_PLAUSIBLE_DAILY_DISTANCE_KM)  # fault -> blank
+
+    df_clean = df_clean.copy()
+    keys = pd.MultiIndex.from_arrays(
+        [df_clean["Base License Plate"], df_clean["Report Date"].dt.normalize()]
+    )
+    has = keys.isin(km.index)
+    if daily_km_api_only():
+        df_clean["Distance"] = float("nan")
+    df_clean.loc[has, "Distance"] = km.reindex(keys[has]).to_numpy()
+    df_clean[DAILY_API_ADDED_COL] = False
+    df_clean[NO_API_DAY_COL] = ~has if daily_km_api_only() else False
+
+    # Days only the API has: one new row each, static fields from that vehicle's latest row.
+    missing = km.index.difference(keys)
+    if len(missing):
+        latest = df_clean.sort_values("Report Date").drop_duplicates("Base License Plate", keep="last")
+        latest = latest.set_index("Base License Plate")
+        static = [c for c in _STATIC_COLS if c in df_clean.columns and c != "Base License Plate"]
+        add = pd.DataFrame({"Base License Plate": missing.get_level_values(0), "Report Date": missing.get_level_values(1)})
+        for col in static:
+            add[col] = add["Base License Plate"].map(latest[col])
+        add["Distance"] = km.reindex(missing).to_numpy()
+        add["source_file_name"] = "fleetx_daily_api"
+        add[DAILY_API_ADDED_COL] = True
+        add[NO_API_DAY_COL] = False
+        add["Report Date"] = add["Report Date"].astype(df_clean["Report Date"].dtype)
+        df_clean = pd.concat([df_clean, add], ignore_index=True, sort=False)
+
+    logger.info(
+        "Daily km from daily-data API: %d vehicle-days replaced, %d added, %d blanked as faults.",
+        int(has.sum()), len(missing), int(km.isna().sum()),
+    )
+    # API km covers each day in full, so odometer boundary-gap km would double count.
+    df_clean["Boundary Gap Distance"] = float("nan")
+    return df_clean.sort_values(["Base License Plate", "Report Date"]).reset_index(drop=True)
+
+
 def _with_energy(
     active_stats: pd.DataFrame, start_date: dt.date | None = None, end_date: dt.date | None = None
 ) -> pd.DataFrame:
@@ -191,6 +273,17 @@ def _with_energy(
                 "km_per_kwh": round(float(row["km_with_energy"] / row["kwh"]), 3) if row["kwh"] > 0 else None,
             }
     active_stats["energy_windows"] = plates.map(lambda p: windows.get(p))
+    active_stats["energy_window_end"] = end.isoformat()
+
+    # LOCAL-ONLY (9 Dec 2026, user's instruction): per-vehicle mileage is
+    # Fleetx's own km/kWh for the last 1 / 3 / 7 days, copied as-is from
+    # local/fleetx/mileage.pkl (local/build_fleetx_mileage.py) -- replaces
+    # the windows above entirely. No-op unless LOCAL_FLEETX_DIR is set.
+    fx = _fleetx_mileage_windows()
+    if fx is not None:
+        fx_windows, fx_end = fx
+        active_stats["energy_windows"] = plates.map(lambda p: fx_windows.get(p))
+        active_stats["energy_window_end"] = fx_end
 
     # The page's date range.
     part = use
@@ -201,8 +294,37 @@ def _with_energy(
     rng = part.groupby("base_license_plate")[["km_with_energy", "kwh"]].sum()
     active_stats["range_energy_km"] = plates.map(rng["km_with_energy"])
     active_stats["range_energy_kwh"] = plates.map(rng["kwh"])
-    active_stats["energy_window_end"] = end.isoformat()
     return active_stats
+
+
+def _fleetx_mileage_windows() -> tuple[dict[str, dict], str] | None:
+    """LOCAL-ONLY: {plate: {"1"|"3"|"7": {km, kwh, km_per_kwh}}} straight from
+    Fleetx's trip summary (mileage.pkl), plus the last day included. A window
+    where Fleetx gave no mileage is left out (shown as no data). None unless
+    the local Fleetx mirror is on and the file exists."""
+    mil = _fleetx("mileage")
+    if mil is None or mil.empty:
+        return None
+    out: dict[str, dict] = {}
+    for r in mil.itertuples(index=False):
+        if r.km_per_kwh is None or pd.isna(r.km_per_kwh):
+            continue
+        out.setdefault(r.base_license_plate, {})[str(r.window)] = {
+            "km": float(r.km), "kwh": float(r.kwh), "km_per_kwh": float(r.km_per_kwh),
+        }
+    return out, pd.Timestamp(mil["end"].max()).date().isoformat()
+
+
+def _local_mileage_file_version() -> dt.datetime | None:
+    """mtime of the local Fleetx mileage file, so a morning rebuild reloads
+    the caches like a BigQuery change does. None when not in use."""
+    if not _FLEETX_DIR:
+        return None
+    path = Path(_FLEETX_DIR)
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parent.parent / path
+    file = path / "mileage.pkl"
+    return dt.datetime.fromtimestamp(file.stat().st_mtime, dt.timezone.utc) if file.exists() else None
 
 
 # Above this, a day's km/kWh is not physically possible for these buses and
@@ -238,6 +360,7 @@ def _load_energy_daily() -> pd.DataFrame:
 
 
 def get_energy_daily() -> pd.DataFrame:
+    _check_for_changes()
     return _energy_cache.get(_load_energy_daily)
 
 
@@ -260,10 +383,20 @@ def _with_morning_odometer(active_stats: pd.DataFrame) -> pd.DataFrame:
     plates = active_stats["Base License Plate"]
     morning = plates.map(soh.drop_duplicates("base_license_plate").set_index("base_license_plate")["odometer_km"])
     morning = pd.to_numeric(morning, errors="coerce")
-    hist = active_stats["final_odometer"].where(active_stats["final_odometer"] < MAX_PLAUSIBLE_ODOMETER_KM)
+    latest = active_stats["final_odometer"]
+    hist = latest.where(latest < MAX_PLAUSIBLE_ODOMETER_KM)
+    # 10 Dec 2026: when the morning reading and/or the latest history reading
+    # is a fault, show the last good reading (marked in the UI) instead of a
+    # blank -- e.g. AP39WN7302 (Fleetx's _OBD device stuck at 13,99,469 km).
+    if "last_good_odometer" in active_stats:
+        hist = hist.fillna(active_stats["last_good_odometer"])
     use = morning.notna() & (morning > 0) & (morning < MAX_PLAUSIBLE_ODOMETER_KM)
     active_stats["final_odometer"] = morning.where(use, hist)
     active_stats["live_odometer_km"] = active_stats["final_odometer"]
+    fault = (morning >= MAX_PLAUSIBLE_ODOMETER_KM).fillna(False) | (latest >= MAX_PLAUSIBLE_ODOMETER_KM).fillna(False)
+    flagged = ~use & fault & active_stats["final_odometer"].notna()
+    dates = active_stats["last_good_odometer_date"] if "last_good_odometer_date" in active_stats else pd.Series(None, index=active_stats.index)
+    active_stats["odometer_last_good_date"] = dates.where(flagged, None)
     return active_stats
 
 
@@ -344,11 +477,72 @@ class _TTLCache:
             self._data = None
 
 
+class _RangeCache:
+    """Small LRU of results keyed by date range (and similar request keys).
+
+    Single-flight: concurrent requests for the same key wait for one
+    computation instead of each running it (the page fires ~8 requests for
+    the same range at once). invalidate() bumps a generation counter so a
+    computation that started before a data reload is returned to its caller
+    but never stored."""
+
+    def __init__(self, max_entries: int):
+        self._max = max_entries
+        self._lock = threading.Lock()
+        self._data: OrderedDict = OrderedDict()
+        self._inflight: dict = {}
+        self._generation = 0
+
+    def get(self, key, compute):
+        with self._lock:
+            if key in self._data:
+                self._data.move_to_end(key)
+                return self._data[key]
+            key_lock = self._inflight.setdefault(key, threading.Lock())
+        with key_lock:
+            with self._lock:
+                if key in self._data:
+                    self._data.move_to_end(key)
+                    return self._data[key]
+                generation = self._generation
+            try:
+                value = compute()
+            finally:
+                with self._lock:
+                    if self._inflight.get(key) is key_lock:
+                        del self._inflight[key]
+            with self._lock:
+                if generation == self._generation:
+                    self._data[key] = value
+                    self._data.move_to_end(key)
+                    while len(self._data) > self._max:
+                        self._data.popitem(last=False)
+            return value
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._data.clear()
+            self._generation += 1
+
+
+# Date-range results: at most RANGE_CACHE_MAX_ENTRIES ranges of at most
+# RANGE_CACHE_MAX_DAYS days each are kept (about 16 MiB per 90-day range for
+# context + crosstab), so memory stays bounded on the 512 MiB instance (about
+# 300 MiB measured with every cache full). Longer ranges still benefit
+# from reusing the cached cleaned data, they just aren't kept afterwards.
+RANGE_CACHE_MAX_ENTRIES = int(os.environ.get("BACKEND_RANGE_CACHE_MAX_ENTRIES", "6"))
+RANGE_CACHE_MAX_DAYS = int(os.environ.get("BACKEND_RANGE_CACHE_MAX_DAYS", "92"))
+UPTIME_CACHE_MAX_ENTRIES = int(os.environ.get("BACKEND_UPTIME_CACHE_MAX_ENTRIES", "4"))
+
 _cache = _TTLCache(CACHE_TTL_SECONDS)
 _derived_cache = _TTLCache(CACHE_TTL_SECONDS)
 _crosstab_cache = _TTLCache(CACHE_TTL_SECONDS)
 _soh_cache = _TTLCache(CACHE_TTL_SECONDS)
 _energy_cache = _TTLCache(CACHE_TTL_SECONDS)
+_uptime_base_cache = _TTLCache(CACHE_TTL_SECONDS)
+_context_range_cache = _RangeCache(RANGE_CACHE_MAX_ENTRIES)
+_crosstab_range_cache = _RangeCache(RANGE_CACHE_MAX_ENTRIES)
+_uptime_response_cache = _RangeCache(UPTIME_CACHE_MAX_ENTRIES)
 _client: bigquery.Client | None = None
 _settings: Settings | None = None
 
@@ -500,7 +694,9 @@ def _load_all() -> dict[str, pd.DataFrame]:
 
 
 def get_tables() -> dict[str, pd.DataFrame]:
-    """Cached BigQuery reads (TTL: BACKEND_CACHE_TTL_SECONDS, default 300s)."""
+    """Cached BigQuery reads. Reloaded when a source table changes (see
+    _check_for_changes); BACKEND_CACHE_TTL_SECONDS is only a safety net."""
+    _check_for_changes()
     return _cache.get(_load_all)
 
 
@@ -511,6 +707,84 @@ def refresh() -> None:
     _crosstab_cache.invalidate()
     _soh_cache.invalidate()
     _energy_cache.invalidate()
+    _uptime_base_cache.invalidate()
+    _context_range_cache.invalidate()
+    _crosstab_range_cache.invalidate()
+    _uptime_response_cache.invalidate()
+
+
+# Change detection: instead of reloading every TTL whether or not anything
+# changed, ask BigQuery (free table metadata, no data scanned) at most every
+# BACKEND_CHANGE_CHECK_SECONDS whether any source table was modified, and
+# reload only then. A change is acted on once it is BACKEND_CHANGE_SETTLE_SECONDS
+# old, so a delete-then-insert load is never caught half-way.
+CHANGE_CHECK_SECONDS = float(os.environ.get("BACKEND_CHANGE_CHECK_SECONDS", "30"))
+CHANGE_SETTLE_SECONDS = float(os.environ.get("BACKEND_CHANGE_SETTLE_SECONDS", "45"))
+_change_lock = threading.Lock()
+_last_change_check = 0.0
+_data_version: tuple | None = None
+
+
+def _watched_table_refs() -> list[str]:
+    s = get_settings()
+    util = s.utilization_api_table_ref if UTILIZATION_SOURCE == "api" else s.utilization_table_ref
+    return [
+        util,
+        s.odometer_resolved_table_ref,
+        s.energy_daily_table_ref,
+        s.dim_vehicle_table_ref,
+        s.dim_customer_table_ref,
+        s.mileage_soc_table_ref,
+        s.soh_latest_table_ref,
+    ]
+
+
+def _fetch_data_version() -> tuple:
+    client = get_client()
+
+    def modified(ref: str):
+        try:
+            return client.get_table(ref).modified
+        except NotFound:
+            return None
+
+    refs = _watched_table_refs()
+    with ThreadPoolExecutor(max_workers=len(refs)) as pool:
+        return tuple(pool.map(modified, refs)) + (_local_mileage_file_version(),)
+
+
+def _check_for_changes() -> None:
+    """At most once per CHANGE_CHECK_SECONDS: if any source table changed
+    since the last check (and the change has settled), drop all caches so the
+    next read reloads. Never raises -- on any error the cached data is kept."""
+    global _last_change_check, _data_version
+    now = time.monotonic()
+    if now - _last_change_check < CHANGE_CHECK_SECONDS:
+        return
+    if not _change_lock.acquire(blocking=False):
+        return  # another request is already checking
+    try:
+        _last_change_check = now
+        try:
+            version = _fetch_data_version()
+        except Exception:
+            logger.warning("Change check failed; keeping cached data", exc_info=True)
+            return
+        if _data_version is None:
+            _data_version = version
+            return
+        if version == _data_version:
+            return
+        newest = max((m for m in version if m is not None), default=None)
+        if newest is not None:
+            age = (dt.datetime.now(dt.timezone.utc) - newest).total_seconds()
+            if age < CHANGE_SETTLE_SECONDS:
+                return  # a load may still be running; look again next check
+        logger.info("BigQuery source data changed; reloading caches")
+        refresh()
+        _data_version = version
+    finally:
+        _change_lock.release()
 
 
 def _apply_distance_source(df_clean: pd.DataFrame, odometer_df: pd.DataFrame) -> pd.DataFrame:
@@ -559,7 +833,7 @@ def _clean_df(tables: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, dict]:
     df_clean = metrics.clean_and_join(
         tables["raw_utilization"], tables["dim_vehicle"], tables["dim_customer"]
     )
-    if DISTANCE_SOURCE == "odometer":
+    if DISTANCE_SOURCE == "odometer" and not daily_km_api_only():
         df_clean = _apply_distance_source(df_clean, tables["odometer_resolved"])
     else:
         # Boundary-gap distance is derived from odometer readings, so it's
@@ -568,7 +842,9 @@ def _clean_df(tables: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, dict]:
         # here rather than enriching a "reported"-mode total with a number
         # the dashboard isn't otherwise trusting.
         df_clean["Boundary Gap Distance"] = float("nan")
-    df_clean = apply_fleetx_distance(df_clean)  # LOCAL-ONLY, no-op unless LOCAL_FLEETX_DIR is set
+    if not daily_km_api_only():
+        df_clean = apply_fleetx_distance(df_clean)  # LOCAL-ONLY, no-op unless LOCAL_FLEETX_DIR is set
+    df_clean = apply_daily_api_distance(df_clean)  # LOCAL-ONLY, no-op unless LOCAL_DAILY_KM_SOURCE is set
     mileage_valid = metrics.valid_mileage_map(tables["mileage"])
     return df_clean, mileage_valid
 
@@ -600,23 +876,33 @@ def get_clean_context(
     request always recomputes, since tenure/active days depend on exactly
     which rows are in scope."""
     tables = get_tables()
+    derived = _derived_cache.get(lambda: _build_derived(tables))
 
     if start_date is None and end_date is None:
-        derived = _derived_cache.get(lambda: _build_derived(tables))
         df_clean = derived["df_clean"]
         mileage_valid = derived["mileage_valid"]
         active_stats = derived["active_stats"]
         observation_days = derived["observation_days"]
     else:
-        df_clean, mileage_valid = _clean_df(tables)
-        df_clean = _filter_by_date(df_clean, start_date, end_date)
-        # Recomputed for the filtered window, not reused from the unfiltered
-        # `derived` bundle -- Bus tenure (build_active_stats) depends on this
-        # being the size of the window actually in scope here.
-        observation_days = float(df_clean["Report Date"].dt.normalize().nunique()) or 1.0
-        active_stats = _with_energy(
-            metrics.build_active_stats(df_clean, mileage_valid, observation_days), start_date, end_date
-        )
+        def compute() -> tuple:
+            # Filters the cached full cleaned frame (identical to a fresh
+            # _clean_df) instead of rebuilding it per request. The window's
+            # own stats are still recomputed -- Bus tenure (build_active_stats)
+            # depends on the size of the window actually in scope here.
+            df = _filter_by_date(derived["df_clean"], start_date, end_date)
+            days = float(df["Report Date"].dt.normalize().nunique()) or 1.0
+            stats = _with_energy(
+                metrics.build_active_stats(df, derived["mileage_valid"], days), start_date, end_date
+            )
+            return df, stats, days
+
+        if _range_is_cacheable(start_date, end_date):
+            df_clean, active_stats, observation_days = _context_range_cache.get(
+                (start_date, end_date), compute
+            )
+        else:
+            df_clean, active_stats, observation_days = compute()
+        mileage_valid = derived["mileage_valid"]
 
     return {
         "df_clean": df_clean,
@@ -637,13 +923,66 @@ def get_crosstab_matrix(
     vehicles, trajectories, uptime) never touches its result, so it doesn't
     belong in the shared context every one of them pays for."""
     tables = get_tables()
+    derived = _derived_cache.get(lambda: _build_derived(tables))
     if start_date is None and end_date is None:
-        return _crosstab_cache.get(
-            lambda: metrics.build_crosstab_matrix(_clean_df(tables)[0])
-        )
-    df_clean, _ = _clean_df(tables)
-    df_clean = _filter_by_date(df_clean, start_date, end_date)
-    return metrics.build_crosstab_matrix(df_clean)
+        return _crosstab_cache.get(lambda: metrics.build_crosstab_matrix(derived["df_clean"]))
+
+    def compute() -> dict:
+        return metrics.build_crosstab_matrix(_filter_by_date(derived["df_clean"], start_date, end_date))
+
+    if _range_is_cacheable(start_date, end_date):
+        return _crosstab_range_cache.get((start_date, end_date), compute)
+    return compute()
+
+
+def _range_is_cacheable(start_date: dt.date | None, end_date: dt.date | None) -> bool:
+    return (
+        start_date is not None
+        and end_date is not None
+        and 0 <= (end_date - start_date).days < RANGE_CACHE_MAX_DAYS
+    )
+
+
+def get_uptime_base() -> pd.DataFrame:
+    """The uptime page's full cleaned history (reported Distance plus the
+    LOCAL-ONLY Fleetx mirror, as routers/uptime.py has always used), cached
+    instead of rebuilt on every request."""
+    tables = get_tables()
+
+    def build() -> pd.DataFrame:
+        df = metrics.clean_and_join(tables["raw_utilization"], tables["dim_vehicle"], tables["dim_customer"])
+        if not daily_km_api_only():
+            return apply_daily_api_distance(apply_fleetx_distance(df))
+        # API km only: a day the API lacks is a gap on the uptime page (judged
+        # from the odometer either side), not a reported "did not run".
+        df = apply_daily_api_distance(df)
+        return df[~df[NO_API_DAY_COL].fillna(False).astype(bool)].reset_index(drop=True)
+
+    return _uptime_base_cache.get(build)
+
+
+def cached_uptime_response(key: tuple, compute):
+    """Caches the uptime endpoint's encoded JSON body per (customer, start,
+    end). Cleared together with every other cache when data changes."""
+    _check_for_changes()
+    return _uptime_response_cache.get(key, compute)
+
+
+def warm_caches() -> None:
+    """Loads BigQuery and builds the default (Lifetime) views, so the first
+    visitor to a new instance doesn't wait for it. Never raises: on failure
+    the instance starts anyway and loads lazily, exactly as before."""
+    started = time.monotonic()
+    try:
+        get_clean_context()
+        get_crosstab_matrix()
+        get_soh_odometer()
+        get_energy_daily()
+        get_uptime_base()
+    except Exception:
+        logger.warning("Cache warm-up failed; data will load on first request", exc_info=True)
+        return
+    logger.info("Caches warmed in %.1fs", time.monotonic() - started)
 
 
 def _build_derived(tables: dict[str, pd.DataFrame]) -> dict:
@@ -707,4 +1046,5 @@ def _load_soh_odometer() -> pd.DataFrame:
 
 
 def get_soh_odometer() -> pd.DataFrame:
+    _check_for_changes()
     return _soh_cache.get(_load_soh_odometer)

@@ -121,7 +121,9 @@ def format_indian(val, decimals: int = 1) -> str:
 
 
 def get_bus_band_idx(km: float) -> int:
-    if km <= 200.0:
+    # Blank km (no reading, or a fault day blanked) goes in the lowest band,
+    # not the top one (NaN fails every <= check). User's choice, 7 Dec 2026.
+    if pd.isna(km) or km <= 200.0:
         return 0
     elif km <= 400.0:
         return 1
@@ -133,7 +135,7 @@ def get_bus_band_idx(km: float) -> int:
 
 
 def get_truck_band_idx(km: float) -> int:
-    if km <= 150.0:
+    if pd.isna(km) or km <= 150.0:  # blank km -> lowest band (see get_bus_band_idx)
         return 0
     elif km <= 300.0:
         return 1
@@ -279,6 +281,24 @@ def get_final_odometer(sub_df: pd.DataFrame) -> float:
     return np.nan
 
 
+# An odometer at or above this is a device fault (no vehicle in the fleet is
+# near it); same limit as data_loader.MAX_PLAUSIBLE_ODOMETER_KM.
+ODOMETER_FAULT_KM = 1_000_000.0
+
+
+def get_last_good_odometer(sub_df: pd.DataFrame) -> tuple[float, str | None]:
+    """(reading, "YYYY-MM-DD") of the latest plausible odometer in the
+    vehicle's history: like get_final_odometer, but readings at or above
+    ODOMETER_FAULT_KM are skipped too. Shown, marked "last good reading",
+    when the vehicle's current reading is a fault (10 Dec 2026, AP39WN7302)."""
+    for col in ("Closing Odometer", "Opening Odometer"):
+        ok = sub_df[(sub_df[col] > 0) & (sub_df[col] < ODOMETER_FAULT_KM)].sort_values("Report Date")
+        if not ok.empty:
+            last = ok.iloc[-1]
+            return float(last[col]), pd.Timestamp(last["Report Date"]).strftime("%Y-%m-%d")
+    return np.nan, None
+
+
 def build_fleet_odometer_total(
     df_clean: pd.DataFrame, overflow_sentinel_km: float, garbage_abs_threshold_km: float
 ) -> dict:
@@ -357,9 +377,14 @@ def build_active_stats(
     # hours from a 0 km day (e.g. a frozen odometer) would otherwise push it
     # past 24.
     hours = pd.to_numeric(df_clean["Running Time (in hours)"], errors="coerce")
-    df_clean = df_clean.assign(
-        _active_hours=hours.where(pd.to_numeric(df_clean["Distance"], errors="coerce") > 0)
-    )
+    is_active = pd.to_numeric(df_clean["Distance"], errors="coerce") > 0
+    # LOCAL-ONLY: a day added from the daily-data API has km but no hours, so
+    # it stays out of the hours/day denominator (column absent otherwise).
+    if "Added From Daily API" in df_clean.columns:
+        hour_day = is_active & ~df_clean["Added From Daily API"].fillna(False).astype(bool)
+    else:
+        hour_day = is_active
+    df_clean = df_clean.assign(_active_hours=hours.where(is_active), _hour_day=hour_day)
     stats = (
         df_clean.groupby(["Base License Plate", "Customer"])
         .agg(
@@ -367,6 +392,7 @@ def build_active_stats(
             total_hours=("Running Time (in hours)", "sum"),
             active_hours=("_active_hours", "sum"),
             active_days=("Distance", lambda s: (s > 0).sum()),
+            hour_days=("_hour_day", "sum"),
             first_date=("Report Date", "min"),
             install_date=("Device Installation Date", "first"),
             starting_odometer=("Starting Odometer", "first"),
@@ -394,7 +420,7 @@ def build_active_stats(
         lambda r: (r["total_distance"] / r["active_days"]) if r["active_days"] > 0 else 0.0, axis=1
     )
     active_stats["avg_hours_per_day"] = active_stats.apply(
-        lambda r: (r["active_hours"] / r["active_days"]) if r["active_days"] > 0 else 0.0, axis=1
+        lambda r: (r["active_hours"] / r["hour_days"]) if r["hour_days"] > 0 else 0.0, axis=1
     )
     active_stats["active_rate_pct"] = (active_stats["active_days"] / active_stats["total_days"]) * 100.0
 
@@ -412,6 +438,9 @@ def build_active_stats(
 
     odo_by_plate = df_clean.groupby("Base License Plate").apply(get_final_odometer).to_dict()
     active_stats["final_odometer"] = active_stats["Base License Plate"].map(odo_by_plate)
+    good = {p: get_last_good_odometer(sub) for p, sub in df_clean.groupby("Base License Plate")}
+    active_stats["last_good_odometer"] = active_stats["Base License Plate"].map(lambda p: good.get(p, (np.nan, None))[0])
+    active_stats["last_good_odometer_date"] = active_stats["Base License Plate"].map(lambda p: good.get(p, (np.nan, None))[1])
 
     all_dates = sorted(df_clean["Report Date"].dt.strftime("%Y-%m-%d").unique())
     history_by_plate: dict[str, list[float]] = {}
@@ -1089,6 +1118,11 @@ def build_vehicle_roster(active_stats: pd.DataFrame) -> list[dict]:
                 "live_odometer_km": float(r.get("live_odometer_km"))
                 if pd.notna(r.get("live_odometer_km"))
                 else None,
+                # Set (YYYY-MM-DD) when final_odometer is the last good reading
+                # because the current one is a device fault.
+                "odometer_last_good_date": r.get("odometer_last_good_date")
+                if isinstance(r.get("odometer_last_good_date"), str)
+                else None,
                 # {"3"|"7"|"15": {km, kwh, km_per_kwh}} for the card's period filter.
                 "energy_windows": r.get("energy_windows") if isinstance(r.get("energy_windows"), dict) else None,
                 "energy_window_end": r.get("energy_window_end") if isinstance(r.get("energy_window_end"), str) else None,
@@ -1169,7 +1203,13 @@ def build_soh_odometer(df: pd.DataFrame, checked_odometer: dict | None = None) -
         soh_invalid = float(r.soh_pct) < SOH_MIN_PLAUSIBLE_PCT
         if soh_invalid:
             notes.append(f"SoH {float(r.soh_pct):.1f}% is not a plausible reading (Fleetx data fault)")
-        odometer_disagrees = history is not None and odometer < history * SOH_ODOMETER_DISAGREE_RATIO
+        # A history reading that is itself a device fault (>= 10 lakh km,
+        # e.g. AP39WN7302) is not a yardstick.
+        odometer_disagrees = (
+            history is not None
+            and history < SOH_ODOMETER_MAX_PLAUSIBLE_KM
+            and odometer < history * SOH_ODOMETER_DISAGREE_RATIO
+        )
         if odometer_disagrees:
             notes.append(
                 f"Live odometer is far below the {history:,.0f} km in this vehicle's odometer "
@@ -1198,6 +1238,11 @@ def build_soh_odometer(df: pd.DataFrame, checked_odometer: dict | None = None) -
                 "odometer_reported_at": _iso(r.odometer_reported_at),
                 "device": r.fleetx_device,
                 "flagged": soh_placeholder or soh_invalid or odometer_disagrees or odometer_too_high,
+                # The morning reading was a fault, so odometer_km is the last
+                # good reading (shown with a blue "(last good reading)" tag).
+                "odometer_last_good": bool(
+                    not odometer_too_high and raw_odometer is not None and abs(odometer - raw_odometer) > 0.5
+                ),
                 "notes": notes,
             }
         )

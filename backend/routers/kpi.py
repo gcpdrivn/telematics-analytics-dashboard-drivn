@@ -48,4 +48,5 @@ def kpi_summary(
             fleet, scope, ctx["dim_customer"]
         )
         out["no_km_count"] = len(no_km)
+        out["no_km_plates"] = sorted(no_km["Base License Plate"].astype(str))
     return out

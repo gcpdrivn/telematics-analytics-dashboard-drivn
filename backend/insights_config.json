@@ -1,0 +1,17 @@
+{
+  "_readme": [
+    "Insights tab inputs that are not held in any BigQuery table yet. Fill in what you have; leave the rest empty.",
+    "Nothing here is invented: every list starts empty, and the dashboard shows 'Not on file' until a value is entered.",
+    "Restart the backend (or wait for the cache) after editing. Point INSIGHTS_CONFIG_FILE at another file to keep your values outside the repo.",
+    "thresholds: optional overrides of backend/insights.py DEFAULT_THRESHOLDS (e.g. underutilized_below_pct).",
+    "oem_distance_estimates: one entry per OEM (optionally per vehicle_type / vehicle_model). Leave oem null to apply to every OEM of that vehicle_type. Fields: oem, vehicle_type, vehicle_model, km_per_month, source.",
+    "vehicles: keyed by registration number. Fields: vin, assignment_date (YYYY-MM-DD), assignment_odometer_km, oem_estimate_km_per_month (overrides the OEM table), initial_soh_pct, initial_soh_date, nominal_pack_kwh, warranty_start_date, warranty_end_date (or battery_warranty_start_date / vehicle_warranty_start_date per component).",
+    "warranty_policies: one entry per OEM (+ optional vehicle_type, vehicle_model) and component ('battery' or 'vehicle'). Fields: policy_id, oem, vehicle_type, vehicle_model, component, max_years, max_km, max_cycles, cycle_definition, min_soh_pct, start_basis, coverage. Leave a limit null when that OEM does not use it.",
+    "amc_contracts: one entry per contract. Fields: contract_id, customer, plates (list; empty = every vehicle of the customer), provider, start_date, end_date, renewal_date, coverage."
+  ],
+  "thresholds": {},
+  "oem_distance_estimates": [],
+  "vehicles": {},
+  "warranty_policies": [],
+  "amc_contracts": []
+}

@@ -26,6 +26,22 @@ function addDaysISO(iso: string, days: number): string {
   return `${yyyy}-${mm}-${dd}`
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/** "2026-11-01", "2026-12-01" -> "1 Nov → 1 Dec 2026" (year shown once when
+ * both dates share it), so a custom range keeps the header on one line. The
+ * full ISO dates stay in the button's tooltip. */
+function compactRangeLabel(start: string | undefined, end: string | undefined): string {
+  if (!start || !end) return `${start ?? ""} → ${end ?? ""}`
+  const parts = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number)
+    return { y, text: `${d} ${MONTHS[m - 1]}` }
+  }
+  const s = parts(start)
+  const e = parts(end)
+  return s.y === e.y ? `${s.text} → ${e.text} ${e.y}` : `${s.text} ${s.y} → ${e.text} ${e.y}`
+}
+
 export function DateRangePicker() {
   const [range, setRange] = useDateRange()
   const [bounds, setBounds] = useState<{ min: string; max: string } | null>(null)
@@ -69,13 +85,19 @@ export function DateRangePicker() {
     return range.start === clampedStart && range.end === bounds.max
   })
 
+  const customStart = range.start ?? bounds.min
+  const customEnd = range.end ?? bounds.max
   const label = isFullRange
     ? "Lifetime"
-    : (activePreset?.label ?? `${range.start ?? bounds.min} → ${range.end ?? bounds.max}`)
+    : (activePreset?.label ?? compactRangeLabel(customStart, customEnd))
 
   return (
     <div className="date-range-picker" ref={containerRef}>
-      <button className="btn-action" onClick={() => setOpen((o) => !o)}>
+      <button
+        className="btn-action"
+        onClick={() => setOpen((o) => !o)}
+        title={isFullRange || activePreset ? undefined : `${customStart} → ${customEnd}`}
+      >
         📅 {label}
       </button>
       {open && (

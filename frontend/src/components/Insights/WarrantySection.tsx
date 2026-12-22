@@ -190,7 +190,7 @@ export function WarrantySection({
 
   return (
     <section className="ins-section" id="ins-warranty">
-      <h2 className="ins-section-title">4 · Warranty &amp; AMC</h2>
+      <h2 className="ins-section-title">5 · Warranty &amp; AMC</h2>
 
       <div className="ins-kpis">
         <Kpi label="Active warranties" value={hasPolicies ? String(active) : "—"} sub={hasPolicies ? `Of ${entries.length} vehicle warranties` : "No warranty terms on file"} tag={hasPolicies ? "estimate" : "pending"} />

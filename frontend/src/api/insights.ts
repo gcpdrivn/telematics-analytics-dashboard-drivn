@@ -49,6 +49,9 @@ export interface AmcContract {
   signed_date?: string | null
   wraparound_pending?: boolean
   coverage?: string
+  /** AMC price per km from the AMC tracker (midpoint where it gives a range). */
+  amc_rate_inr_per_km?: number | null
+  amc_rate_source?: string
   days_to_end: number | null
   status: string
 }
@@ -176,6 +179,16 @@ export interface InsightsFleetResponse {
   }
   warranty_policies: WarrantyPolicy[]
   amc_contracts: AmcContract[]
+  /** Monthly rental income per customer from the local lease-rental file; null when not present. */
+  rental_income?: RentalIncome | null
+}
+
+export interface RentalIncome {
+  file: string
+  last_month: string | null
+  /** Dashboard customer -> "YYYY-MM" -> NET rental (₹). Months with no or zero rental are absent. */
+  customers: Record<string, Record<string, number>>
+  unmapped: string[]
 }
 
 const CACHE_TTL_MS = 60_000

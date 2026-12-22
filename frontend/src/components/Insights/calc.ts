@@ -1,7 +1,7 @@
 // Pure calculations for the Insights fleet view. Everything here works on
 // the /api/insights/fleet response plus any OEM estimates typed into the page
 // (what-if values, never saved).
-import type { InsightsThresholds, InsightsVehicle } from "../../api/insights"
+import type { InsightsThresholds, InsightsVehicle, RentalIncome } from "../../api/insights"
 
 export const DAYS_PER_MONTH = 30.4
 
@@ -338,3 +338,62 @@ export function fmtDate(iso: string | null | undefined): string {
   if (Number.isNaN(d.getTime())) return "—"
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`
 }
+
+// ---------------------------------------------------------------- rental
+
+/** A vehicle counts as present in a month when it has data that month. */
+export function presentIn(v: InsightsVehicle, m: string): boolean {
+  return (v.distance.months[m]?.days ?? 0) > 0
+}
+
+/** Customer -> month -> vehicles present (whole fleet, buses and trucks together). */
+export function fleetCountByMonth(fleet: InsightsVehicle[]): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {}
+  for (const v of fleet) {
+    const c = v.customer ?? "Unknown Customer"
+    for (const m of Object.keys(v.distance.months)) {
+      if (!presentIn(v, m)) continue
+      out[c] ??= {}
+      out[c][m] = (out[c][m] ?? 0) + 1
+    }
+  }
+  return out
+}
+
+export interface RentalShare {
+  parts: { m: string; rent: number; n: number; share: number }[]
+  total: number
+}
+
+/** Rental per vehicle over the given months = customer's rental that month ÷ its
+ * vehicles present that month, added up. Months with no rental for the customer
+ * in the file (or the vehicle absent) are left out; null when none is left. */
+export function rentalShare(
+  v: InsightsVehicle,
+  months: string[],
+  rental: RentalIncome | null,
+  counts: Record<string, Record<string, number>>
+): RentalShare | null {
+  const c = v.customer ?? "Unknown Customer"
+  const byMonth = rental?.customers[c] ?? {}
+  const parts = months
+    .filter((m) => byMonth[m] !== undefined && presentIn(v, m) && (counts[c]?.[m] ?? 0) > 0)
+    .map((m) => ({ m, rent: byMonth[m], n: counts[c][m], share: byMonth[m] / counts[c][m] }))
+  return parts.length ? { parts, total: parts.reduce((a, p) => a + p.share, 0) } : null
+}
+
+/** Over the months that have rental: ₹ per estimated km = rental ÷ estimate km;
+ * actual ₹/km = rental ÷ actual km; excess km revenue = excess km × ₹ per estimated km. */
+export function overRevenue(r: UtilRow, rent: RentalShare | null) {
+  const ms = rent ? rent.parts.map((p) => p.m) : []
+  const estR = ms.reduce((a, m) => a + (r.monthEst[m] ?? 0), 0)
+  const actR = ms.reduce((a, m) => a + (r.v.distance.months[m]?.km ?? 0), 0)
+  const estRate = rent && estR > 0 ? rent.total / estR : null
+  const actRate = rent && actR > 0 ? rent.total / actR : null
+  const amount = estRate !== null ? Math.max(0, actR - estR) * estRate : null
+  return { estRate, actRate, amount }
+}
+
+export const isUnderRow = (pr: PeriodRow) => pr.band === "Underutilized" && !!pr.estKm
+export const isOverRow = (pr: PeriodRow, th: InsightsThresholds) =>
+  !!pr.estKm && pr.achPct !== null && pr.achPct > th.meeting_to_pct && pr.band !== "Too little data"

@@ -255,7 +255,7 @@ export function BatterySection({
   return (
     <>
       <section className="ins-section" id="ins-battery">
-        <h2 className="ins-section-title">2 · Battery health &amp; degradation</h2>
+        <h2 className="ins-section-title">3 · Battery health &amp; degradation</h2>
         <p className="ins-section-sub">
           Degradation = initial SoH − current SoH.{" "}
           {anyInitial ? "Initial SoH is used where it is on file; " : "Initial SoH is not on file, so "}
@@ -333,7 +333,7 @@ export function BatterySection({
       </section>
 
       <section className="ins-section" id="ins-life">
-        <h2 className="ins-section-title">3 · Battery life estimation</h2>
+        <h2 className="ins-section-title">4 · Battery life estimation</h2>
         <p className="ins-section-sub">
           Remaining useful life, predicted SoH and a replacement timeline are model-based estimates. They are withheld until each
           battery has enough stored SoH history, so no number here is a guess.

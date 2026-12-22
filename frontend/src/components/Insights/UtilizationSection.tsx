@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import type { InsightsThresholds } from "../../api/insights"
+import type { InsightsThresholds, InsightsVehicle, RentalIncome } from "../../api/insights"
 import Plot from "../../plotly-shim"
 import { PLOT_LAYOUT_BASE } from "../CustomerCharts/colors"
 import { TableSearch } from "../CustomerCharts/TableSearch"
@@ -10,8 +10,14 @@ import {
   PART_MONTH_DAYS,
   median,
   monthLabel,
+  fleetCountByMonth,
+  isOverRow,
+  isUnderRow,
+  overRevenue,
   periodRows,
   periodSeries,
+  rentalShare,
+  runningMonth,
   type Period,
   type UtilRow,
 } from "./calc"
@@ -20,15 +26,51 @@ import { Chip, CustomerFilter, Empty, Kpi, PanelHead } from "./ui"
 const GRID = "rgba(148,163,184,0.18)"
 /** Achievement, underutilized and overutilized cards. Shown at the top of
  * the Insights page, above "Needs attention", not inside section 1. */
-export function UtilizationSummaryKpis({ rows, th }: { rows: UtilRow[]; th: InsightsThresholds }) {
+export function UtilizationSummaryKpis({
+  rows,
+  th,
+  months = [],
+  asOf = null,
+  fleet = [],
+  rental = null,
+}: {
+  rows: UtilRow[]
+  th: InsightsThresholds
+  months?: string[]
+  asOf?: string | null
+  fleet?: InsightsVehicle[]
+  rental?: RentalIncome | null
+}) {
+  // Revenue impact card: rental at risk (< 70%) and excess km revenue (> 101%)
+  // for one month, same figures as section 2. Months with rental in the file only.
+  const rentMonths = useMemo(
+    () => months.filter((m) => Object.values(rental?.customers ?? {}).some((c) => c[m] !== undefined)),
+    [months, rental]
+  )
+  const [revMonthSel, setRevMonthSel] = useState<string | null>(null)
+  const revMonth = revMonthSel && rentMonths.includes(revMonthSel) ? revMonthSel : rentMonths[rentMonths.length - 1] ?? null
+  const counts = useMemo(() => fleetCountByMonth(fleet), [fleet])
+  const rev = useMemo(() => {
+    let atRisk = 0
+    let excess = 0
+    if (!revMonth) return { atRisk, excess }
+    for (const pr of periodRows(rows, months, "Monthly", monthLabel(revMonth), asOf, th)) {
+      if (isUnderRow(pr)) atRisk += rentalShare(pr.r.v, [revMonth], rental, counts)?.total ?? 0
+      else if (isOverRow(pr, th)) excess += overRevenue(pr.r, rentalShare(pr.r.v, [revMonth], rental, counts)).amount ?? 0
+    }
+    return { atRisk, excess }
+  }, [rows, months, revMonth, asOf, th, rental, counts])
+  const lakh = (n: number) =>
+    n >= 1e7 ? `₹${(n / 1e7).toFixed(2)} cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(2)} L` : `₹${formatIndian(Math.round(n))}`
   const withEst = rows.filter((r) => r.estKm)
   const totalEst = withEst.reduce((a, r) => a + (r.estKm ?? 0), 0)
   const kmWithEst = withEst.reduce((a, r) => a + r.v.distance.tracked_km, 0)
   const fleetAch = totalEst > 0 ? (kmWithEst / totalEst) * 100 : null
   const medAch = median(withEst.map((r) => r.achPct ?? 0))
   const under = rows.filter((r) => r.band === "Underutilized").length
+  // Over-utilized = above meeting_to_pct (Exceeding estimate + Unusually high bands).
   const high = rows.filter((r) => r.band === "Unusually high").length
-  const exceeding = rows.filter((r) => r.band === "Exceeding estimate").length
+  const over = high + rows.filter((r) => r.band === "Exceeding estimate").length
   return (
     <div className="ins-kpis">
       <Kpi
@@ -46,10 +88,39 @@ export function UtilizationSummaryKpis({ rows, th }: { rows: UtilRow[]; th: Insi
       />
       <Kpi
         label="Overutilized vehicles"
-        value={fleetAch === null ? "—" : String(high)}
-        sub={`Above ${th.unusually_high_above_pct}%${fleetAch === null ? "" : ` · ${exceeding} more at ${th.meeting_to_pct}–${th.unusually_high_above_pct}%`}`}
+        value={fleetAch === null ? "—" : String(over)}
+        sub={`Above ${th.meeting_to_pct}% of customer estimate${fleetAch === null ? "" : ` · ${high} of them above ${th.unusually_high_above_pct}%`}`}
         tag={fleetAch === null ? "pending" : "estimate"}
       />
+      <div className="kpi-box ins-rev-card">
+        <div className="ins-rev-card-top">
+          <span className="kpi-label">Revenue impact</span>
+          <select
+            className="ins-select"
+            aria-label="Revenue impact month"
+            value={revMonth ?? ""}
+            onChange={(e) => setRevMonthSel(e.target.value)}
+            disabled={!rentMonths.length}
+          >
+            {rentMonths.length === 0 && <option value="">No rental file</option>}
+            {rentMonths.map((m) => (
+              <option key={m} value={m}>
+                {monthLabel(m)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="ins-rev-card-boxes">
+          <div className="ins-rev-card-box">
+            <div className="ins-rev-card-num under">{revMonth ? lakh(rev.atRisk) : "—"}</div>
+            <div className="kpi-sub">At risk (&lt; {th.underutilized_below_pct}%)</div>
+          </div>
+          <div className="ins-rev-card-box">
+            <div className="ins-rev-card-num over">{revMonth ? lakh(rev.excess) : "—"}</div>
+            <div className="kpi-sub">Excess (&gt; {th.meeting_to_pct}%)</div>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -62,6 +133,8 @@ export function UtilizationSection({
   onPeriod,
   th,
   showType = true,
+  fleet = [],
+  rental = null,
 }: {
   rows: UtilRow[]
   months: string[]
@@ -71,6 +144,10 @@ export function UtilizationSection({
   th: InsightsThresholds
   /** Bus / Truck pill beside the plate: only on the Flagged tab (mixed types). */
   showType?: boolean
+  /** Whole fleet (not type-filtered): a customer's vehicle count per month. */
+  fleet?: InsightsVehicle[]
+  /** Monthly rental income per customer (local file). */
+  rental?: RentalIncome | null
 }) {
   const series = useMemo(() => periodSeries(rows, months, period, asOf), [rows, months, period, asOf])
   const hasEst = series.some((p) => p.estKm > 0)
@@ -147,12 +224,88 @@ export function UtilizationSection({
     .filter(
       (r) => !q || [r.r.v.plate, r.r.v.customer, r.r.v.oem, r.r.v.vehicle_model, r.band].some((f) => (f ?? "").toLowerCase().includes(q))
     )
+  // Section 2 (Revenue impact): under-utilization loss / over-utilization tables for
+  // the month picked in its own Month / Year drop-downs, with their own filters.
+  const [view, setView] = useState<"under" | "over">("under")
+  const [revCustSel, setRevCustSel] = useState("All")
+  const [revSearch, setRevSearch] = useState("")
+  const rq = revSearch.trim().toLowerCase()
+  // Month picked with the Month / Year drop-downs (own choice, not the chart's).
+  // Default: last month in the rental file, else the latest completed month.
+  const running = runningMonth(asOf)
+  const doneMonths = months.filter((m) => m !== running)
+  const defaultRevMonth =
+    (rental?.last_month && months.includes(rental.last_month) ? rental.last_month : null) ??
+    doneMonths[doneMonths.length - 1] ??
+    months[months.length - 1] ??
+    null
+  const [revMonthSel, setRevMonthSel] = useState<string | null>(null)
+  const revMonth = revMonthSel && months.includes(revMonthSel) ? revMonthSel : defaultRevMonth
+  const revYears = [...new Set(months.map((m) => m.slice(0, 4)))]
+  const revYear = revMonth ? revMonth.slice(0, 4) : revYears[revYears.length - 1]
+  const revTable = useMemo(
+    () =>
+      revMonth
+        ? periodRows(rows, months, "Monthly", monthLabel(revMonth), asOf, th).sort((a, b) => a.r.v.plate.localeCompare(b.r.v.plate))
+        : [],
+    [rows, months, revMonth, asOf, th]
+  )
+  const revCustOptions = [...new Set(revTable.map((r) => r.r.v.customer ?? "Unknown Customer"))].sort()
+  const revCust = revCustOptions.includes(revCustSel) ? revCustSel : "All"
+  const revByCust = revTable.filter((r) => revCust === "All" || (r.r.v.customer ?? "Unknown Customer") === revCust)
+  const revShown = revByCust
+    .filter(
+      (r) => !rq || [r.r.v.plate, r.r.v.customer, r.r.v.oem, r.r.v.vehicle_model, r.band].some((f) => (f ?? "").toLowerCase().includes(rq))
+    )
+  const underPct = th.underutilized_below_pct
+  const overPct = th.meeting_to_pct
+  // Rental per vehicle for a month = customer's rental that month ÷ its vehicles
+  // present that month (vehicles with data in the month, whole fleet). Months
+  // with no rental for the customer in the file are left out.
+  const periodMonths = revMonth ? [revMonth] : []
+  const fleetCount = useMemo(() => fleetCountByMonth(fleet), [fleet])
+  const rentalOf = (v: InsightsVehicle) => rentalShare(v, periodMonths, rental, fleetCount)
+  const underRows = revShown
+    .filter(isUnderRow)
+    .map((pr) => {
+      const rent = rentalOf(pr.r.v)
+      return { pr, rent, amount: rent ? rent.total : null }
+    })
+    .sort((a, b) => (a.pr.achPct ?? 0) - (b.pr.achPct ?? 0) || a.pr.r.v.plate.localeCompare(b.pr.r.v.plate))
+  const overRows = revShown
+    .filter((pr) => isOverRow(pr, th))
+    .map((pr) => {
+      const rent = rentalOf(pr.r.v)
+      return { pr, excessKm: pr.km - (pr.estKm ?? 0), rent, ...overRevenue(pr.r, rent) }
+    })
+    .sort((a, b) => b.excessKm - a.excessKm || a.pr.r.v.plate.localeCompare(b.pr.r.v.plate))
+  const underAmt = underRows.reduce((a, x) => a + (x.amount ?? 0), 0)
+  const underNoRent = underRows.filter((x) => x.amount === null).length
+  const lastRentMonth = rental?.last_month ?? null
+  const pastRental = lastRentMonth !== null && periodMonths.some((m) => m > lastRentMonth)
+  const overAmt = overRows.reduce((a, x) => a + (x.amount ?? 0), 0)
+  const overNoRent = overRows.filter((x) => x.amount === null).length
+  const rupees = (n: number) => `₹${formatIndian(Math.round(n))}`
+  // "Customer rental ÷ vehicles" cell, shared by both rental tabs.
+  const rentCell = (rent: ReturnType<typeof rentalOf>) => (
+    <td
+      style={{ textAlign: "right" }}
+      title={
+        rent
+          ? rent.parts.map((p) => `${monthLabel(p.m)}: ${rupees(p.rent)} ÷ ${p.n} = ${rupees(p.share)}`).join("\n")
+          : "No rental for this customer in the file for this period"
+      }
+    >
+      {!rent ? <span className="muted">No rental</span> : rent.parts.length === 1 ? `${rupees(rent.parts[0].rent)} ÷ ${rent.parts[0].n}` : `${rent.parts.length} months`}
+    </td>
+  )
   const xs = series.map((p) => p.label + (p.partial ? "*" : ""))
   // Picked period: same colours as before, with a yellow outline on both bars.
   const SEL_LINE = "#facc15"
   const isSel = series.map((p) => !isLifetime && p.label === selLabel)
 
   return (
+    <>
     <section className="ins-section" id="ins-utilization">
       <h2 className="ins-section-title">1 · Vehicle utilization: customer estimate vs actual</h2>
 
@@ -179,7 +332,7 @@ export function UtilizationSection({
                   <span>Exceeding estimate: over {th.meeting_to_pct}% up to {th.unusually_high_above_pct}%</span>
                   <span>Unusually high: over {th.unusually_high_above_pct}% (check the estimate or the vehicle)</span>
                   <span>Too little data: under {th.min_days_for_band} days of data · No customer estimate: none on file</span>
-                  <span className="ins-help-sub">Example: estimate 10,000 km, actual 10,500 km = 105% = Meeting estimate; 12,000 km = 120% = Exceeding estimate.</span>
+                  <span className="ins-help-sub">Example: estimate 10,000 km, actual 10,000 km = 100% = Meeting estimate; 12,000 km = 120% = Exceeding estimate.</span>
                   <span>Click a bar to show that period in the table below.</span>
                   {series.some((p) => p.partial) && <span>* = period still in progress.</span>}
                 </span>
@@ -357,5 +510,188 @@ export function UtilizationSection({
         </div>
       </div>
     </section>
+
+    <section className="ins-section" id="ins-revenue">
+      <h2 className="ins-section-title">2 · Revenue impact</h2>
+      <div className="panel">
+        <PanelHead
+          title="Revenue of under- and over-utilized vehicles"
+          right={
+            <div className="customer-nav" style={{ marginBottom: 0 }}>
+              {(
+                [
+                  ["under", `Under-utilization loss (< ${underPct}%)`],
+                  ["over", `Over-utilization (> ${overPct}%)`],
+                ] as const
+              ).map(([k, label]) => (
+                <button key={k} className={`seg-pill ${view === k ? "active" : ""}`} onClick={() => setView(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        <div className="ins-period-head">
+          <div>
+            <span className="ins-panel-title">
+              {view === "under" ? <>Under-utilization loss · {underRows.length} vehicles</> : <>Over-utilization · {overRows.length} vehicles</>}
+            </span>
+            {view === "under" && (
+              <span className="ins-panel-note">
+                Rental at risk <b>{rupees(underAmt)}</b>
+                {underNoRent > 0 && ` (${underNoRent} vehicle${underNoRent === 1 ? "" : "s"} with no rental in the file for this period)`}
+                {!rental && " · rental income file not found"}
+                {pastRental && ` · rental file runs to ${monthLabel(lastRentMonth as string)}`}
+              </span>
+            )}
+            {view === "over" && (
+              <span className="ins-panel-note">
+                Excess KM revenue <b>{rupees(overAmt)}</b>
+                {overNoRent > 0 && ` (${overNoRent} vehicle${overNoRent === 1 ? "" : "s"} with no rental in the file for this period)`}
+                {!rental && " · rental income file not found"}
+                {pastRental && ` · rental file runs to ${monthLabel(lastRentMonth as string)}`}
+              </span>
+            )}
+          </div>
+          <div className="ins-head-actions">
+            <select
+              className="ins-select ins-table-cust"
+              aria-label="Month"
+              value={revMonth ?? ""}
+              onChange={(e) => setRevMonthSel(e.target.value)}
+            >
+              {months
+                .filter((m) => m.startsWith(revYear ?? ""))
+                .map((m) => (
+                  <option key={m} value={m}>
+                    {monthLabel(m).slice(0, 3)}
+                  </option>
+                ))}
+            </select>
+            <select
+              className="ins-select ins-table-cust"
+              aria-label="Year"
+              value={revYear ?? ""}
+              onChange={(e) => {
+                const ms = months.filter((m) => m.startsWith(e.target.value))
+                const same = ms.find((m) => m.slice(5) === revMonth?.slice(5))
+                setRevMonthSel(same ?? ms[ms.length - 1] ?? null)
+              }}
+            >
+              {revYears.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+            <CustomerFilter value={revCust} options={revCustOptions} onChange={setRevCustSel} />
+            <div className="ins-table-search">
+              <TableSearch value={revSearch} onChange={setRevSearch} shown={view === "under" ? underRows.length : overRows.length} total={revTable.length} />
+            </div>
+          </div>
+        </div>
+        {view === "under" && (
+          <div className="table-container ins-dist-table ins-rev-table" style={{ maxHeight: 420 }}>
+            <table className="ins-table">
+              <thead>
+                <tr>
+                  <th>Vehicle</th>
+                  <th>Customer · OEM</th>
+                  <th style={{ textAlign: "right" }}>Actual km</th>
+                  <th style={{ textAlign: "right" }}>Customer estimate</th>
+                  <th style={{ textAlign: "right" }}>Achievement</th>
+                  <th style={{ textAlign: "right" }}>Customer rental ÷ vehicles</th>
+                  <th style={{ textAlign: "right" }}>Rental at risk</th>
+                </tr>
+              </thead>
+              <tbody>
+                {underRows.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="muted" style={{ textAlign: "center", padding: "1rem" }}>
+                      No vehicle below {underPct}% in this period{rq || revCust !== "All" ? " for this search or filter" : ""}.
+                    </td>
+                  </tr>
+                )}
+                {underRows.map(({ pr, rent, amount }) => {
+                  const v = pr.r.v
+                  return (
+                    <tr key={v.plate}>
+                      <td className="plate-cell">
+                        {v.plate}{" "}
+                        {showType && <span className={`type-pill ${v.vehicle_type === "Truck" ? "truck" : "bus"}`}>{v.vehicle_type}</span>}
+                        {pr.lowData && <span className="ins-lowchip" title={`A completed month in this period with under ${LOW_RUN_DAYS} running days.`}>Low data</span>}
+                      </td>
+                      <td>
+                        {v.customer} <span className="muted">· {v.oem ?? "OEM not on file"}</span>
+                      </td>
+                      <td style={{ textAlign: "right" }}>{formatIndian(Math.round(pr.km))} km</td>
+                      <td style={{ textAlign: "right" }}>{formatIndian(Math.round(pr.estKm ?? 0))} km</td>
+                      <td style={{ textAlign: "right" }}>{pr.achPct === null ? "—" : `${pr.achPct.toFixed(1)}%`}</td>
+                      {rentCell(rent)}
+                      <td style={{ textAlign: "right", fontWeight: 700 }}>{amount === null ? "—" : rupees(amount)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {view === "over" && (
+          <div className="table-container ins-dist-table ins-rev-table" style={{ maxHeight: 420 }}>
+            <table className="ins-table">
+              <thead>
+                <tr>
+                  <th>Vehicle</th>
+                  <th>Customer · OEM</th>
+                  <th style={{ textAlign: "right" }}>Actual km</th>
+                  <th style={{ textAlign: "right" }}>Customer estimate</th>
+                  <th style={{ textAlign: "right" }}>Achievement</th>
+                  <th>Band</th>
+                  <th style={{ textAlign: "right" }}>Excess km over estimate</th>
+                  <th style={{ textAlign: "right" }}>Customer rental ÷ vehicles</th>
+                  <th style={{ textAlign: "right" }}>₹ per estimated km</th>
+                  <th style={{ textAlign: "right" }}>Excess KM Revenue</th>
+                </tr>
+              </thead>
+              <tbody>
+                {overRows.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="muted" style={{ textAlign: "center", padding: "1rem" }}>
+                      No vehicle above {overPct}% in this period{rq || revCust !== "All" ? " for this search or filter" : ""}.
+                    </td>
+                  </tr>
+                )}
+                {overRows.map(({ pr, excessKm, rent, estRate, amount }) => {
+                  const v = pr.r.v
+                  return (
+                    <tr key={v.plate}>
+                      <td className="plate-cell">
+                        {v.plate}{" "}
+                        {showType && <span className={`type-pill ${v.vehicle_type === "Truck" ? "truck" : "bus"}`}>{v.vehicle_type}</span>}
+                        {pr.lowData && <span className="ins-lowchip" title={`A completed month in this period with under ${LOW_RUN_DAYS} running days.`}>Low data</span>}
+                      </td>
+                      <td>
+                        {v.customer} <span className="muted">· {v.oem ?? "OEM not on file"}</span>
+                      </td>
+                      <td style={{ textAlign: "right" }}>{formatIndian(Math.round(pr.km))} km</td>
+                      <td style={{ textAlign: "right" }}>{formatIndian(Math.round(pr.estKm ?? 0))} km</td>
+                      <td style={{ textAlign: "right" }}>{pr.achPct === null ? "—" : `${pr.achPct.toFixed(1)}%`}</td>
+                      <td>
+                        <Chip text={pr.band} color={BAND_COLOR[pr.band]} />
+                      </td>
+                      <td style={{ textAlign: "right", fontWeight: 600 }}>{formatIndian(Math.round(excessKm))} km</td>
+                      {rentCell(rent)}
+                      <td style={{ textAlign: "right" }}>{estRate === null ? "—" : `₹${estRate.toFixed(2)}`}</td>
+                      <td style={{ textAlign: "right", fontWeight: 700 }}>{amount === null ? "—" : rupees(amount)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </section>
+    </>
   )
 }

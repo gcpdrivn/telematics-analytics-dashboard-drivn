@@ -188,12 +188,13 @@ export function InsightsPage() {
 
       <nav className="ins-sections-nav" aria-label="Insights sections">
         <a href="#ins-utilization">1 · Vehicle utilization</a>
-        <a href="#ins-battery">2 · Battery health</a>
-        <a href="#ins-life">3 · Battery life estimation</a>
-        <a href="#ins-warranty">4 · Warranty &amp; AMC</a>
+        <a href="#ins-revenue">2 · Revenue impact</a>
+        <a href="#ins-battery">3 · Battery health</a>
+        <a href="#ins-life">4 · Battery life estimation</a>
+        <a href="#ins-warranty">5 · Warranty &amp; AMC</a>
       </nav>
 
-      <UtilizationSummaryKpis rows={rows} th={th} />
+      <UtilizationSummaryKpis rows={rows} th={th} months={data.months} asOf={data.as_of} fleet={all} rental={data.rental_income ?? null} />
 
       <div className="panel">
         <PanelHead title="Needs attention" note={`${vehicles.length} vehicles in this filter. Grouped by issue, most severe first.`} />
@@ -225,6 +226,8 @@ export function InsightsPage() {
         onPeriod={setPeriod}
         th={th}
         showType={vtype === "Flagged"}
+        fleet={all}
+        rental={data.rental_income ?? null}
       />
       <BatterySection vehicles={vehicles} baselines={data.degradation_baselines} th={th} />
       <WarrantySection vehicles={vehicles} fleet={all} policies={data.warranty_policies} contracts={data.amc_contracts} th={th} />

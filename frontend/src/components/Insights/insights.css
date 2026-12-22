@@ -152,3 +152,22 @@
 /* Warranty limit %: used-of-limit numbers on hover */
 .ins-pct-tip { position: relative; cursor: help; text-decoration: underline dotted rgba(100, 116, 139, 0.6); text-underline-offset: 3px; }
 .ins-pct-tip:hover::after { content: attr(data-tip); position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; white-space: nowrap; padding: 0.35rem 0.6rem; border-radius: 6px; background: #1e293b; color: #f8fafc; font-size: 0.75rem; font-weight: 500; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2); }
+
+
+/* Revenue impact tables: fit the width without a horizontal scroll —
+   headers wrap onto two lines, tighter cell padding. */
+.ins-rev-table { overflow-x: auto; }
+.ins-rev-table table { width: 100%; table-layout: auto; }
+.ins-rev-table th { white-space: normal; line-height: 1.25; vertical-align: bottom; padding: 8px 8px; }
+.ins-rev-table td { padding-left: 8px; padding-right: 8px; }
+.ins-rev-table td:first-child, .ins-rev-table th:first-child { padding-left: 14px; }
+
+/* Revenue impact card (top KPI row): month drop-down + two amounts. */
+.ins-rev-card { display: flex; flex-direction: column; gap: 0.6rem; }
+.ins-rev-card-top { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.ins-rev-card-top .ins-select { flex: 1 1 auto; max-width: 150px; }
+.ins-rev-card-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.ins-rev-card-box { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0.55rem 0.7rem; min-width: 0; }
+.ins-rev-card-num { font-size: 1.35rem; font-weight: 800; white-space: nowrap; }
+.ins-rev-card-num.under { color: var(--text-primary); }
+.ins-rev-card-num.over { color: var(--text-primary); }

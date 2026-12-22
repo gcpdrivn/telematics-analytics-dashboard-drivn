@@ -1,5 +1,22 @@
 import type { KpiSummary } from "../api/types"
 
+/** "incl. N with no km yet" -- the plates sit in a collapsed dropdown. */
+function NoKmNote({ kpi }: { kpi: KpiSummary }) {
+  if (!kpi.no_km_count) return null
+  const label = `incl. ${kpi.no_km_count} with no km yet`
+  if (!kpi.no_km_plates?.length) return <div className="kpi-prior">{label}</div>
+  return (
+    <details className="kpi-prior no-km-dropdown">
+      <summary>{label}</summary>
+      <ul>
+        {kpi.no_km_plates.map((p) => (
+          <li key={p}>{p}</li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 export function formatIndian(val: number, decimals = 0): string {
   if (val === null || val === undefined || Number.isNaN(val)) return "-"
   const isNeg = val < 0
@@ -61,7 +78,7 @@ export function KpiCards({
           <div className="kpi-num">{kpi.total_vehicles}</div>
           {!hideFleetBreakdown && <div className="kpi-sub">{kpi.fleet_breakdown}</div>}
           <div className="kpi-prior">{kpi.fleet_prior}</div>
-          {!!kpi.no_km_count && <div className="kpi-prior">incl. {kpi.no_km_count} with no km yet{kpi.no_km_plates?.length ? ` (${kpi.no_km_plates.join(", ")})` : ""}</div>}
+          <NoKmNote kpi={kpi} />
         </div>
 
         {!hidePeak && <PeakCard kpi={kpi} />}
@@ -96,7 +113,7 @@ export function KpiCards({
         <div className="kpi-num">{kpi.total_vehicles}</div>
         {!hideFleetBreakdown && <div className="kpi-sub">{kpi.fleet_breakdown}</div>}
         <div className="kpi-prior">{kpi.fleet_prior}</div>
-        {!!kpi.no_km_count && <div className="kpi-prior">incl. {kpi.no_km_count} with no km yet{kpi.no_km_plates?.length ? ` (${kpi.no_km_plates.join(", ")})` : ""}</div>}
+        <NoKmNote kpi={kpi} />
       </div>
 
       {!hidePeak && <PeakCard kpi={kpi} />}

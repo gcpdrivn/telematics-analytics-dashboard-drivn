@@ -5,11 +5,11 @@ import type { CustomerName } from "../../api/types"
 export const ALL_CUSTOMERS: CustomerName[] = [
   "FreshBus", "ZingBus", "BillionE", "AVG LOGISTICS", "SWITCHLABS",
   "Purple Mobility", "Enviiirowheels", "Flytta", "Juleh", "New Verma Travels",
-  "Unknown Customer",
+  "Fluxboon", "Unknown Customer",
 ]
 
 export const BUS_CUSTOMERS: ReadonlySet<CustomerName> = new Set([
-  "FreshBus", "ZingBus", "Purple Mobility", "Juleh", "New Verma Travels",
+  "FreshBus", "ZingBus", "Purple Mobility", "Juleh", "New Verma Travels", "Fluxboon",
 ])
 
 export const TRUCK_CUSTOMERS: ReadonlySet<CustomerName> = new Set([
@@ -29,6 +29,7 @@ export const CUSTOMER_COLORS: Record<CustomerName, string> = {
   Flytta: "#ea580c",
   Juleh: "#db2777",
   "New Verma Travels": "#4f46e5",
+  Fluxboon: "#ca8a04",
   "Unknown Customer": "#64748b",
 }
 

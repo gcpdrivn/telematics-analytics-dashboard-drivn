@@ -13,6 +13,7 @@ const DONUT_COLORS: Record<CustomerName, string> = {
   Flytta: "#ec4899",
   Juleh: "#94a3b8",
   "New Verma Travels": "#4f46e5",
+  Fluxboon: "#eab308",
   "Unknown Customer": "#cbd5e1",
 }
 
@@ -23,6 +24,7 @@ const VALUE_COLORS: Partial<Record<CustomerName, string>> = {
   Enviiirowheels: "#0b7c86",
   Flytta: "#db2777",
   Juleh: "#64748b",
+  Fluxboon: "#a16207",
   "Unknown Customer": "#64748b",
 }
 

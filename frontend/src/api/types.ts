@@ -21,6 +21,7 @@ export type CustomerName =
   | "Flytta"
   | "Juleh"
   | "New Verma Travels"
+  | "Fluxboon"
   | "Unknown Customer"
 export type CrosstabCustomer = "All" | CustomerName
 

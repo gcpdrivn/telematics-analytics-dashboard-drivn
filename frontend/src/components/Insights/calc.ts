@@ -212,6 +212,9 @@ export function runningMonth(asOf: string | null): string | null {
 export interface PeriodRow {
   r: UtilRow
   km: number
+  /** Km only in the months that have an estimate: what the chart's
+   * achievement uses (customer aggregation sums this). */
+  kmWithEst: number
   estKm: number | null
   varianceKm: number | null
   achPct: number | null
@@ -239,6 +242,7 @@ export function periodRows(
   const out: PeriodRow[] = []
   for (const r of rows) {
     let km = 0
+    let kmWithEst = 0
     let est = 0
     let hasEst = false
     let hasKm = false
@@ -258,6 +262,7 @@ export function periodRows(
       if (e !== undefined) {
         hasEst = true
         est += e
+        kmWithEst += b?.km ?? 0
         const covered = r.monthDays[m] ?? 0
         coveredDays += covered
         if (m !== running && (b?.run_days ?? 0) < Math.min(LOW_RUN_DAYS, covered)) lowData = true
@@ -269,6 +274,7 @@ export function periodRows(
     out.push({
       r,
       km,
+      kmWithEst,
       estKm,
       varianceKm: estKm !== null ? km - estKm : null,
       achPct,

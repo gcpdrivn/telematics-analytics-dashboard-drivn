@@ -183,6 +183,8 @@ export interface InsightsFleetResponse {
   amc_contracts: AmcContract[]
   /** Monthly rental income per customer from the local lease-rental file; null when not present. */
   rental_income?: RentalIncome | null
+  /** Vehicles each customer has ever had data for (lifetime, any date range). */
+  customer_vehicles_lifetime?: Record<string, number>
 }
 
 export interface RentalIncome {

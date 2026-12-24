@@ -171,3 +171,37 @@
 .ins-rev-card-num { font-size: 1.35rem; font-weight: 800; white-space: nowrap; }
 .ins-rev-card-num.under { color: var(--text-primary); }
 .ins-rev-card-num.over { color: var(--text-primary); }
+
+/* Customer aggregation (section 1, below the vehicle-wise table) */
+.ins-agg-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.85rem 1.1rem; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.ins-agg-head .ins-panel-title, .ins-agg-head .ins-panel-note { display: block; }
+.ins-agg-head-right { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; }
+.ins-agg-legend { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; font-size: 0.8rem; color: var(--text-secondary); }
+.ins-agg-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.ins-agg-legend i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
+.ins-agg-legend b { color: var(--text-primary); font-weight: 600; }
+.ins-agg-fleet { border-left: 2px solid var(--text-primary); padding-left: 0.5rem; }
+.ins-agg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)); gap: 0.6rem; padding: 0.75rem 1.1rem; border-bottom: 1px solid var(--border-subtle); }
+.ins-agg-pill { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.9rem 0.35rem 0.4rem; border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer; text-align: left; font: inherit; min-width: 0; }
+.ins-agg-pill:hover:not(:disabled) { border-color: var(--border-strong); }
+.ins-agg-pill:disabled { cursor: default; opacity: 0.55; }
+.ins-agg-pill.active { background: var(--accent-brand-subtle); border: 2px solid var(--accent-brand); padding: calc(0.35rem - 1px) calc(0.9rem - 1px) calc(0.35rem - 1px) calc(0.4rem - 1px); }
+.ins-agg-ring { flex: 0 0 auto; }
+.ins-agg-pill-name { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.ins-agg-pill-name strong { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-agg-pill-name span { font-size: 0.76rem; color: var(--text-secondary); white-space: nowrap; }
+.ins-agg-pill-name span b { font-size: 0.88rem; color: var(--text-primary); font-weight: 700; margin-right: 0.2rem; }
+.ins-agg-detail-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.75rem 1.1rem 0.5rem; flex-wrap: wrap; }
+.ins-agg-detail-title { font-size: 1rem; font-weight: 800; margin-right: 0.5rem; }
+.ins-agg-detail-note { font-size: 0.82rem; color: var(--text-secondary); }
+.ins-agg-detail-note b { color: var(--text-primary); }
+.ins-agg-bands { display: flex; flex-wrap: wrap; gap: 0.6rem; padding: 0 1.1rem 0.75rem; border-bottom: 1px solid var(--border-subtle); }
+.ins-agg-bands > .ins-agg-pill { flex: 1.1 1 200px; gap: 0.45rem; }
+.ins-agg-bands > .ins-agg-pill:first-child { flex: 0.8 1 160px; }
+.ins-agg-band-name { flex: 1 1 auto; min-width: 0; font-size: 0.86rem; font-weight: 600; line-height: 1.2; }
+.ins-agg-band-name span { font-size: 0.76rem; font-weight: 400; color: var(--text-secondary); margin-left: 0.25rem; white-space: nowrap; }
+.ins-agg-band-val { flex: 0 0 auto; white-space: nowrap; }
+.ins-agg-band-val strong { font-size: 1rem; font-weight: 800; }
+.ins-agg-band-val span { font-size: 0.76rem; color: var(--text-secondary); margin-left: 0.25rem; }
+.ins-agg-bands > .ins-agg-pill:first-child .ins-agg-band-name { white-space: nowrap; }
+.ins-agg-grid-wide { grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); }

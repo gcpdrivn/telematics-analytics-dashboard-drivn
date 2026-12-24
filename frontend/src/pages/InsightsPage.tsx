@@ -245,6 +245,7 @@ export function InsightsPage() {
         showType={vtype === "Flagged"}
         fleet={all}
         rental={data.rental_income ?? null}
+        lifetime={data.customer_vehicles_lifetime ?? {}}
       />
       <BatterySection vehicles={vehicles} fleet={all} baselines={data.degradation_baselines} th={th} />
       <WarrantySection vehicles={vehicles} fleet={all} policies={data.warranty_policies} contracts={data.amc_contracts} th={th} />

@@ -21,6 +21,7 @@ import {
   type Period,
   type UtilRow,
 } from "./calc"
+import { CustomerAggregation, RevenueAggregation } from "./CustomerAggregation"
 import { Chip, CustomerFilter, Empty, Kpi, PanelHead } from "./ui"
 
 const GRID = "rgba(148,163,184,0.18)"
@@ -135,6 +136,7 @@ export function UtilizationSection({
   showType = true,
   fleet = [],
   rental = null,
+  lifetime = {},
 }: {
   rows: UtilRow[]
   months: string[]
@@ -148,6 +150,8 @@ export function UtilizationSection({
   fleet?: InsightsVehicle[]
   /** Monthly rental income per customer (local file). */
   rental?: RentalIncome | null
+  /** Lifetime vehicle count per customer (customer aggregation denominator). */
+  lifetime?: Record<string, number>
 }) {
   const series = useMemo(() => periodSeries(rows, months, period, asOf), [rows, months, period, asOf])
   const hasEst = series.some((p) => p.estKm > 0)
@@ -279,6 +283,10 @@ export function UtilizationSection({
       return { pr, excessKm: pr.km - (pr.estKm ?? 0), rent, ...overRevenue(pr.r, rent) }
     })
     .sort((a, b) => b.excessKm - a.excessKm || a.pr.r.v.plate.localeCompare(b.pr.r.v.plate))
+  // Revenue share panel: every customer for the month (not the table's
+  // customer filter or search).
+  const aggUnder = revTable.filter(isUnderRow).map((pr) => ({ pr, amount: rentalOf(pr.r.v)?.total ?? null }))
+  const aggOver = revTable.filter((pr) => isOverRow(pr, th)).map((pr) => ({ pr, amount: overRevenue(pr.r, rentalOf(pr.r.v)).amount }))
   const underAmt = underRows.reduce((a, x) => a + (x.amount ?? 0), 0)
   const underNoRent = underRows.filter((x) => x.amount === null).length
   const lastRentMonth = rental?.last_month ?? null
@@ -509,6 +517,10 @@ export function UtilizationSection({
           </table>
         </div>
       </div>
+
+      <div className="panel">
+        <CustomerAggregation rows={table} periodText={selText} showType={showType} lifetime={lifetime} />
+      </div>
     </section>
 
     <section className="ins-section" id="ins-revenue">
@@ -591,7 +603,7 @@ export function UtilizationSection({
           </div>
         </div>
         {view === "under" && (
-          <div className="table-container ins-dist-table ins-rev-table" style={{ maxHeight: 420 }}>
+          <div className="table-container ins-dist-table ins-rev-table" style={{ maxHeight: 368 }}>
             <table className="ins-table">
               <thead>
                 <tr>
@@ -637,7 +649,7 @@ export function UtilizationSection({
           </div>
         )}
         {view === "over" && (
-          <div className="table-container ins-dist-table ins-rev-table" style={{ maxHeight: 420 }}>
+          <div className="table-container ins-dist-table ins-rev-table" style={{ maxHeight: 368 }}>
             <table className="ins-table">
               <thead>
                 <tr>
@@ -690,6 +702,18 @@ export function UtilizationSection({
             </table>
           </div>
         )}
+      </div>
+
+      <div className="panel">
+        <RevenueAggregation
+          under={aggUnder}
+          over={aggOver}
+          periodText={revMonth ? monthLabel(revMonth) : "—"}
+          showType={showType}
+          lifetime={lifetime}
+          underLabel={`Under-utilization (< ${underPct}%)`}
+          overLabel={`Over-utilization (> ${overPct}%)`}
+        />
       </div>
     </section>
     </>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { getInsightsFleet, type InsightsFleetResponse } from "../api/insights"
 import type { CustomerName } from "../api/types"
 import { BatterySection, NotRatedPanel } from "../components/Insights/BatterySection"
@@ -58,7 +58,23 @@ function PlateList({ plates }: { plates: string[] }) {
  * health, battery-life data availability, warranty and AMC. Local-only: the
  * nav link and route are added in App.tsx only for dev builds. */
 export function InsightsPage() {
-  const [range] = useDateRange()
+  const [range, setRange] = useDateRange()
+  // Opening Insights with no dates in the URL: default the header to the
+  // latest completed month (e.g. on any day in Dec → 1–30 Nov). Only on first
+  // load, so choosing "Lifetime" afterwards still works.
+  const defaulted = useRef(false)
+  const needsDefault = !defaulted.current && !range.start && !range.end
+  useEffect(() => {
+    if (defaulted.current) return
+    defaulted.current = true
+    if (range.start || range.end) return
+    const now = new Date()
+    const first = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    const last = new Date(now.getFullYear(), now.getMonth(), 0)
+    const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+    setRange(iso(first), iso(last))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [data, setData] = useState<InsightsFleetResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [vtype, setVtype] = useState<VType>("Flagged")
@@ -73,6 +89,7 @@ export function InsightsPage() {
     let cancelled = false
     setData(null)
     setError(null)
+    if (needsDefault) return // the default month is being set; fetch once it lands
     getInsightsFleet(range)
       .then((d) => !cancelled && setData(d))
       .catch((e) => !cancelled && setError(String(e)))
@@ -229,7 +246,7 @@ export function InsightsPage() {
         fleet={all}
         rental={data.rental_income ?? null}
       />
-      <BatterySection vehicles={vehicles} baselines={data.degradation_baselines} th={th} />
+      <BatterySection vehicles={vehicles} fleet={all} baselines={data.degradation_baselines} th={th} />
       <WarrantySection vehicles={vehicles} fleet={all} policies={data.warranty_policies} contracts={data.amc_contracts} th={th} />
       <NotRatedPanel vehicles={vehicles} />
     </>

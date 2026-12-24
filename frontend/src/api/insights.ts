@@ -128,6 +128,8 @@ export interface InsightsThresholds {
   unusually_high_above_pct: number
   min_days_for_band: number
   inspection_excess_pct: number
+  /** Km per 1% degradation counts only vehicles with an odometer above this. */
+  min_odometer_for_km_per_pt?: number
   warranty_expiring_days: number
   near_distance_limit_pct: number
   amc_renewal_window_days: number

@@ -121,6 +121,15 @@ function InspectionKpi({ label, vehicles, sub }: { label: string; vehicles: Insi
   )
 }
 
+/** SoH axis ticks from the bottom of the range up to 100% (never above). */
+function sohTicks(yMin: number): number[] {
+  const span = 100 - yMin
+  const step = span <= 3 ? 0.5 : span <= 10 ? 1 : span <= 25 ? 5 : 10
+  const out: number[] = []
+  for (let t = 100; t >= yMin - 1e-9; t -= step) out.push(Math.round(t * 10) / 10)
+  return out.reverse()
+}
+
 /** Battery degradation vs distance for one vehicle type: current SoH (100% at
  * the top) against odometer, one colour per customer, and the dotted line at
  * the expected drop + the inspection margin. Generic-SoH vehicles (e.g. Juleh)
@@ -130,8 +139,11 @@ function DegradationChart({
   vehicles,
   baseline,
   th,
+  total,
 }: {
   title: string
+  /** Vehicles of this type in the filter (rated or not): the "of N" count. */
+  total: number
   vehicles: InsightsVehicle[]
   baseline: DegradationBaseline | null
   th: InsightsThresholds
@@ -144,6 +156,9 @@ function DegradationChart({
   const over = 1 + th.inspection_excess_pct / 100
   const yMin = Math.floor(Math.min(99, ...pts.map((v) => v.battery.soh_pct as number), ...(base ? [100 - (xMax / base.km_per_pt) * over] : [])) - 1)
   const lower = title.toLowerCase()
+  // Customers hidden with a legend click: the plotted count follows the legend.
+  const [hidden, setHidden] = useState<string[]>([])
+  const plotted = pts.filter((v) => !hidden.includes(v.customer ?? "")).length
   return (
     <div className="panel" style={{ flex: "1 1 480px" }}>
       <PanelHead
@@ -155,7 +170,6 @@ function DegradationChart({
               ? `No ${lower} with a BMS SoH drop and a trusted odometer to set the expected drop. ◆ = generic SoH field: shown only.`
               : undefined
         }
-        right={<Tag kind="measured" text="SoH measured" />}
       />
       {pts.length === 0 ? (
         <Empty title={`No ${lower} in this filter report a credible SoH`} />
@@ -168,6 +182,8 @@ function DegradationChart({
                 type: "scatter" as const,
                 mode: "markers" as const,
                 name: c,
+                // Stable id: keeps a legend click / double-click across re-renders (uirevision).
+                uid: `soh-${title}-${c}`,
                 x: cp.map((v) => v.odometer.current_km),
                 y: cp.map((v) => v.battery.soh_pct),
                 marker: {
@@ -198,6 +214,7 @@ function DegradationChart({
                     type: "scatter" as const,
                     mode: "lines" as const,
                     name: `+${th.inspection_excess_pct}% (inspection)`,
+                    uid: `soh-${title}-inspection`,
                     x: [0, xMax],
                     y: [100, 100 - (xMax / base.km_per_pt) * over],
                     line: { color: "#dc2626", width: 1.5, dash: "dot" as const },
@@ -211,14 +228,36 @@ function DegradationChart({
             height: 340,
             // No drag-to-zoom: a click with a slight mouse movement zoomed in.
             dragmode: false,
+            // Keeps legend show / hide choices when the page re-renders (period, filters).
+            uirevision: `soh-${title}`,
             margin: { l: 60, r: 20, t: 10, b: 50 },
-            legend: { orientation: "h", x: 0, y: 1.04, yanchor: "bottom" },
+            legend: { orientation: "h", x: 0, y: 1.04, yanchor: "bottom", itemclick: "toggle", itemdoubleclick: "toggleothers" },
+            // "N plotted of M" at the right end of the legend row.
+            annotations: [
+              {
+                text: `${plotted} plotted of ${total}`,
+                xref: "paper",
+                yref: "paper",
+                x: 1,
+                y: 1.04,
+                xanchor: "right",
+                yanchor: "bottom",
+                showarrow: false,
+                font: { size: 12, color: "#94a3b8" },
+              },
+            ],
             xaxis: { title: { text: "Current odometer (km)" }, tickformat: ",.0f", rangemode: "tozero", gridcolor: GRID, zeroline: false, fixedrange: true },
-            yaxis: { title: { text: "Current SoH (%)" }, ticksuffix: "%", range: [yMin, 100.5], gridcolor: GRID, zeroline: false, fixedrange: true },
+            // Range runs to 100.5 only as headroom so 100% markers aren't cut
+            // off; ticks stop at 100 because SoH can't exceed 100%.
+            yaxis: { title: { text: "Current SoH (%)" }, ticksuffix: "%", range: [yMin, 100.5], tickmode: "array", tickvals: sohTicks(yMin), gridcolor: GRID, zeroline: false, fixedrange: true },
           }}
           config={{ responsive: true, displayModeBar: false }}
           style={{ width: "100%" }}
           useResizeHandler
+          onUpdate={(fig: { data: { name?: string; visible?: boolean | string }[] }) => {
+            const names = fig.data.filter((d) => d.visible === "legendonly").map((d) => d.name ?? "")
+            setHidden((prev) => (prev.length === names.length && prev.every((n) => names.includes(n)) ? prev : names))
+          }}
         />
       )}
     </div>
@@ -227,21 +266,24 @@ function DegradationChart({
 
 export function BatterySection({
   vehicles,
+  fleet,
   baselines,
   th,
 }: {
   vehicles: InsightsVehicle[]
+  fleet: InsightsVehicle[]
   baselines: DegradationBaseline[]
   th: InsightsThresholds & { critical_soh_below_pct?: number }
 }) {
   const rated = vehicles.filter((v) => v.battery.soh_credible)
   const anyInitial = rated.some((v) => !v.battery.initial_soh_assumed)
-  // Km per 1% battery degradation, per vehicle type, over the vehicles in this
-  // tab/filter: the simple average of each vehicle's own odometer km ÷ SoH
-  // points lost (BMS SoH, trusted odometer, drop above 0).
+  // Km per 1% battery degradation, per vehicle type: always the whole fleet
+  // (the same backend baseline the inspection check uses), whatever the tab
+  // or filter. Per vehicle = odometer km ÷ SoH points lost (BMS SoH, trusted
+  // odometer above the minimum, drop above 0); card = simple average.
   const kmPerPt = (type: "Bus" | "Truck") => {
-    const ks = rated.filter((v) => v.vehicle_type === type && v.battery.km_per_pt !== null).map((v) => v.battery.km_per_pt as number)
-    return { n: ks.length, value: mean(ks) }
+    const b = baselines.find((x) => x.vehicle_type === type)
+    return { n: b?.n ?? 0, value: b ? b.km_per_pt : null }
   }
   const baseOf = (type: string) => baselines.find((b) => b.vehicle_type === type)
   const busKm = kmPerPt("Bus")
@@ -249,7 +291,6 @@ export function BatterySection({
   const inspectOf = (type: "Bus" | "Truck") => rated.filter((v) => v.vehicle_type === type && v.battery.inspection_advised)
   const inspectBus = inspectOf("Bus")
   const inspectTruck = inspectOf("Truck")
-  const degBasis = anyInitial ? "initial SoH where on file, else 100%" : "an assumed 100% initial SoH"
   const bars = [...rated].sort((a, b) => (a.battery.soh_pct ?? 0) - (b.battery.soh_pct ?? 0))
 
   return (
@@ -269,18 +310,21 @@ export function BatterySection({
             ["Truck", "Trucks", truckKm, inspectTruck],
           ] as const
         ).map(([type, label, k, inspect]) => {
-          const ofType = vehicles.filter((v) => v.vehicle_type === type)
           const ratedOfType = rated.filter((v) => v.vehicle_type === type)
           const avg = mean(ratedOfType.map((v) => v.battery.soh_pct ?? 0))
           const genericOfType = ratedOfType.filter((v) => v.battery.soh_generic).length
           const lower = label.toLowerCase()
+          // Customers whose vehicles are in each average.
+          const custs = (vs: InsightsVehicle[]) => [...new Set(vs.map((v) => v.customer ?? "Unknown Customer"))].sort().join(", ")
+          const sohCusts = custs(ratedOfType)
+          const kmCusts = custs(fleet.filter((v) => v.vehicle_type === type && v.battery.soh_credible && v.battery.km_per_pt !== null))
           return (
             <div className="ins-kpis" key={type}>
               <Kpi
                 label={`Average battery SoH · ${label}`}
                 value={avg === null ? "—" : avg.toFixed(1)}
                 unit={avg === null ? undefined : "%"}
-                sub={`${ratedOfType.length} of ${ofType.length} ${lower} rated${genericOfType ? ` · ${genericOfType} from the generic SoH field` : ""}`}
+                sub={sohCusts ? `Customers: ${sohCusts}` : `No ${lower} with a SoH reading`}
                 tag="measured"
               />
               <Kpi
@@ -291,8 +335,8 @@ export function BatterySection({
                   k.value === null
                     ? genericOfType === ratedOfType.length && genericOfType > 0
                       ? `Needs a BMS SoH reading; the generic SoH field gives no degradation`
-                      : `No rated ${lower} with a trusted odometer and degradation`
-                    : `Average of ${k.n} ${lower}: each vehicle's odometer km ÷ SoH % lost, against ${degBasis}`
+                      : `No rated ${lower} with a trusted odometer above ${formatIndian(th.min_odometer_for_km_per_pt ?? 40000)} km and degradation`
+                    : `Customers: ${kmCusts}`
                 }
                 tag="estimate"
               />
@@ -323,6 +367,7 @@ export function BatterySection({
                 key={type}
                 title={type === "Bus" ? "Buses" : "Trucks"}
                 vehicles={rated.filter((v) => v.vehicle_type === type)}
+                total={vehicles.filter((v) => v.vehicle_type === type).length}
                 baseline={baseOf(type) ?? null}
                 th={th}
               />

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import Plot from "../../plotly-shim"
 import type { CrosstabCustomer, SohOdometerPoint, SohOdometerResponse } from "../../api/types"
 import { ALL_CUSTOMERS, CUSTOMER_COLORS, PLOT_LAYOUT_BASE } from "./colors"
@@ -34,9 +34,19 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
   const hidden = useMemo(() => data.rows.filter((r) => matches(r) && isDeviceFault(r)), [data, customer])
   const missing = useMemo(() => data.missing_soh.filter(matches), [data, customer])
 
+  // Customers hidden by a legend click, per chart. The counts above and in
+  // each card follow what is on screen; a filter change shows everyone again.
+  const [legendHidden, setLegendHidden] = useState<Record<VehicleType, string[]>>({ Bus: [], Truck: [] })
+  const onLegendChange = useCallback((type: VehicleType, names: string[]) => {
+    setLegendHidden((prev) =>
+      prev[type].length === names.length && prev[type].every((n) => names.includes(n)) ? prev : { ...prev, [type]: names }
+    )
+  }, [])
+  const visible = points.filter((r) => !legendHidden[r.vehicle_type as VehicleType]?.includes(r.customer))
+
   const [search, setSearch] = useState("")
   const tableRows = points.filter((r) => matchesSearch(search, r))
-  const flaggedCount = points.filter((r) => r.flagged).length
+  const flaggedCount = visible.filter((r) => r.flagged).length
   const missingByCustomer = ALL_CUSTOMERS.map((c) => [c, missing.filter((m) => m.customer === c).length] as const).filter(
     ([, n]) => n > 0
   )
@@ -44,7 +54,7 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
   return (
     <>
       <p className="muted" style={{ fontSize: "0.8rem", margin: "0 0 0.75rem" }}>
-        {points.length} vehicle{points.length === 1 ? "" : "s"} · as of the morning ping, {formatIst(data.last_pinged_at)} IST
+        {visible.length} vehicle{visible.length === 1 ? "" : "s"} · as of the morning ping, {formatIst(data.last_pinged_at)} IST
         · ● bus ◆ truck · hollow = flagged, hover for why{flaggedCount ? ` (${flaggedCount})` : ""}
       </p>
 
@@ -56,8 +66,8 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
         </div>
       ) : (
         <div className="eff-grid">
-          <SohCard title="EV Buses" type="Bus" points={points.filter((r) => r.vehicle_type === "Bus")} uirev={customer} />
-          <SohCard title="Trucks" type="Truck" points={points.filter((r) => r.vehicle_type === "Truck")} uirev={customer} />
+          <SohCard title="EV Buses" type="Bus" points={points.filter((r) => r.vehicle_type === "Bus")} uirev={customer} hiddenCustomers={legendHidden.Bus} onLegendChange={onLegendChange} />
+          <SohCard title="Trucks" type="Truck" points={points.filter((r) => r.vehicle_type === "Truck")} uirev={customer} hiddenCustomers={legendHidden.Truck} onLegendChange={onLegendChange} />
         </div>
       )}
 
@@ -92,7 +102,21 @@ export function SohOdometerChart({ data, customer }: { data: SohOdometerResponse
 }
 
 /** One vehicle type's SoH vs odometer scatter, in its own card. */
-function SohCard({ title, type, points, uirev }: { title: string; type: VehicleType; points: SohOdometerPoint[]; uirev: string }) {
+function SohCard({
+  title,
+  type,
+  points,
+  uirev,
+  hiddenCustomers,
+  onLegendChange,
+}: {
+  title: string
+  type: VehicleType
+  points: SohOdometerPoint[]
+  uirev: string
+  hiddenCustomers: string[]
+  onLegendChange: (type: VehicleType, hidden: string[]) => void
+}) {
   // Fixed roster order, so a customer keeps its color and legend slot however the filters change.
   const traces = ALL_CUSTOMERS.map((c) => ({ c, rows: points.filter((r) => r.customer === c) }))
     .filter((t) => t.rows.length > 0)
@@ -123,13 +147,15 @@ function SohCard({ title, type, points, uirev }: { title: string; type: VehicleT
       }
     })
 
-  const flagged = points.filter((r) => r.flagged).length
+  // Counts cover only the customers currently shown in the legend.
+  const shown = points.filter((r) => !hiddenCustomers.includes(r.customer))
+  const flagged = shown.filter((r) => r.flagged).length
   return (
     <section className="eff-card">
       <div className="eff-card-head">
         <h3>{title}</h3>
         <span className="muted">
-          {points.length} {type === "Bus" ? "bus" : "truck"}{points.length === 1 ? "" : type === "Bus" ? "es" : "s"}
+          {shown.length} {type === "Bus" ? "bus" : "truck"}{shown.length === 1 ? "" : type === "Bus" ? "es" : "s"}
           {flagged ? ` · ${flagged} flagged` : ""}
         </span>
       </div>
@@ -155,6 +181,13 @@ function SohCard({ title, type, points, uirev }: { title: string; type: VehicleT
           config={{ responsive: true, displayModeBar: false }}
           style={{ width: "100%" }}
           useResizeHandler
+          // Report which customers the legend has hidden, so the counts follow.
+          onUpdate={(fig: { data: { name?: string; visible?: boolean | string }[] }) =>
+            onLegendChange(
+              type,
+              fig.data.filter((d) => d.visible === "legendonly").map((d) => d.name ?? "")
+            )
+          }
         />
       )}
     </section>

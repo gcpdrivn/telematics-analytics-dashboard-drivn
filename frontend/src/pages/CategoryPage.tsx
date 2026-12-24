@@ -34,6 +34,9 @@ export function CategoryPage({ category, label }: { category: Category; label: s
     }
   }, [category, range.start, range.end])
 
+  // Vehicles the Avg km/day chart currently shows (legend-hidden customers left out).
+  const [shownOnChart, setShownOnChart] = useState<number | null>(null)
+
   // Vehicles with no km yet (empty unless the backend sends them). Listed and counted, but never in the chart or benchmark.
   const noKm = useMemo(() => vehicles?.no_km_vehicles ?? [], [vehicles])
 
@@ -110,10 +113,10 @@ export function CategoryPage({ category, label }: { category: Category; label: s
 
       <div className="panel" id="avg-km-day">
         <div className="panel-header">
-          Avg km/day by Vehicle ({filteredVehicles.length})
+          Avg km/day by Vehicle ({shownOnChart ?? filteredVehicles.length})
         </div>
         <div className="panel-body">
-          <AvgKmDayChart vehicles={filteredVehicles} benchmarkVal={benchmark} colorByCustomer={customer === "All"} />
+          <AvgKmDayChart vehicles={filteredVehicles} benchmarkVal={benchmark} colorByCustomer={customer === "All"} onShownCount={setShownOnChart} />
         </div>
       </div>
 

@@ -233,6 +233,10 @@ function EfficiencyCard({
         '<br><span style="color:#94a3b8">%{customdata[2]}</span><extra></extra>',
     }))
 
+  // Header counts cover only the customers whose chips are on.
+  const shownPoints = points.filter((p) => !hidden.has(p.v.customer as CustomerName)).length
+  const shownRows = rows.filter((v) => !hidden.has(v.customer as CustomerName)).length
+
   const plotted = new Set(points.map((p) => p.v.plate))
   const missingByCustomer = ALL_CUSTOMERS.map(
     (c) => [c, rows.filter((v) => v.customer === c && !plotted.has(v.plate)).length] as [CustomerName, number]
@@ -243,7 +247,7 @@ function EfficiencyCard({
       <div className="eff-card-head">
         <h3>{title}</h3>
         <span className="muted">
-          {points.length} plotted of {rows.length} · {type === "Truck" ? "◆ diamond" : "● circle"}
+          {shownPoints} plotted of {shownRows} · {type === "Truck" ? "◆ diamond" : "● circle"}
         </span>
       </div>
 

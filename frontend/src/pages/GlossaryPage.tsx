@@ -107,7 +107,7 @@ export function GlossaryPage() {
               "Active rate (% Avail)",
               "Active days ÷ days available. Vehicles under 80% are highlighted in the vehicle tables.",
             ],
-            ["Daily distance", "End-of-day minus start-of-day odometer, after faulty readings are repaired."],
+            ["Daily distance", "Km driven that day as reported by Fleetx's daily-data API (refreshed every morning, past days included). A day of 1,500 km or more is a device fault and left blank."],
             [
               "Avg km/day",
               <>
@@ -121,7 +121,7 @@ export function GlossaryPage() {
             ],
             [
               "Gap distance / Under Operation",
-              "Gap distance is km the odometer shows between two reports that can't be pinned to one day, e.g. while the device was silent. Under Operation = daily distance + gap distance.",
+              "Gap distance is km the odometer shows between two reports that can't be pinned to one day, e.g. while the device was silent. Under Operation = daily distance + gap distance. While daily distance comes from Fleetx's daily-data API, which already covers each full day, gap distance is 0.",
             ],
             [
               "Mileage (km/kWh)",

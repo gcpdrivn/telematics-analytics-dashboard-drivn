@@ -25,6 +25,21 @@ export default function App() {
   // otherwise drop the date filter every time you switch tabs.
   const location = useLocation()
   useHashScroll()
+  // Insights has its own date default (the latest completed month), so its
+  // dates don't carry over: leaving Insights for Customers / Buses / Trucks
+  // goes back to Lifetime, and opening Insights from those pages starts on
+  // the latest completed month again. Between the other pages the range is
+  // kept as before.
+  const onInsights = location.pathname.startsWith("/insights")
+  const withoutDates = (() => {
+    const p = new URLSearchParams(location.search)
+    p.delete("start")
+    p.delete("end")
+    const q = p.toString()
+    return q ? `?${q}` : ""
+  })()
+  const otherSearch = onInsights ? withoutDates : location.search
+  const insightsSearch = onInsights ? location.search : withoutDates
 
   return (
     <div className="wrapper">
@@ -40,17 +55,17 @@ export default function App() {
         </div>
         <div className="header-controls">
           <nav className="header-segmented-nav">
-            <NavLink to={{ pathname: "/customers", search: location.search }} className={navClass}>
+            <NavLink to={{ pathname: "/customers", search: otherSearch }} className={navClass}>
               Customers
             </NavLink>
-            <NavLink to={{ pathname: "/buses", search: location.search }} className={navClass}>
+            <NavLink to={{ pathname: "/buses", search: otherSearch }} className={navClass}>
               Buses
             </NavLink>
-            <NavLink to={{ pathname: "/trucks", search: location.search }} className={navClass}>
+            <NavLink to={{ pathname: "/trucks", search: otherSearch }} className={navClass}>
               Trucks
             </NavLink>
             {SHOW_INSIGHTS && (
-              <NavLink to={{ pathname: "/insights", search: location.search }} className={navClass}>
+              <NavLink to={{ pathname: "/insights", search: insightsSearch }} className={navClass}>
                 Insights
               </NavLink>
             )}
